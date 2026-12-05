@@ -1,17 +1,10 @@
-# Instructor Explain Guide — Session 5: 3-Tier Clean Architecture & DI
-
-## Setup
-```bash
-npm install
-npm run dev
-```
+# Instructor Explain Guide — Session 6: MongoDB Modeling, ObjectId & ESR Indexes
 
 ## Live Demos (~1.5h Session Flow)
-1. **3-Tier Separation (`src/modules/workspaces/`)**:
-   - **Repository (`workspace.repository.js`)**: Data persistence only — zero HTTP, zero business rules.
-   - **Service (`workspace.service.js`)**: Business rules (`422` length, `409` duplicate, `404` missing), Constructor DI (`constructor(workspaceRepo)`), and DTO sanitization (`internalFlag` stripped).
-   - **Controller (`workspace.controller.js`)**: Thin HTTP adapter — reads `req.body`/`req.params`, calls Service, sends JSON envelope, forwards errors to `next(err)`.
-   - **Routes (`workspace.routes.js`)**: Composition root wiring `Repository -> Service -> Controller`.
-2. **Why Constructor DI Matters (`tests/s05.test.js`)**:
-   - Show Test 1 unit-testing `WorkspaceService` with a 6-line `fakeRepo` in < 1ms without Express or a database!
-3. **Live API Check**: Run `npm run dev` and hit `GET/POST/DELETE /api/v1/workspaces` in Postman, then run `npm test`.
+1. **12-Byte ObjectId Anatomy (`src/db/mongodb-modeling.js`)**:
+   - Break down Bytes 0–3 (Unix timestamp), Bytes 4–8 (random), Bytes 9–11 (counter) and show `extractTimestampFromObjectId()`.
+2. **Embedding vs. Referencing & 16MB BSON Limit**:
+   - Walk through `chooseModelingPattern()` and `refactorEmbeddedWorkspaceToReferenced()` — keeping bounded `settings` embedded while extracting unbounded `tasks` into a referenced collection with `workspaceId`.
+3. **ESR Compound Index Rule & `COLLSCAN` vs `IXSCAN`**:
+   - Run `node src/db/query-plan-demo.js` live to show 10,000 docs examined (`COLLSCAN` / wrong index order) vs ~67 docs examined (`IXSCAN` with ESR index `{ workspaceId: 1, status: 1, createdAt: -1, priority: 1 }`).
+4. **Verify**: Run `npm test` (6/6 tests pass).
