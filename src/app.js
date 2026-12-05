@@ -1,35 +1,59 @@
 import express from "express";
 import { serverConfig } from "./config/server-config.js";
-import { createWorkspaceRouter } from "./modules/workspaces/workspace.routes.js";
+import { getPrismaClient } from "./config/prisma-singleton.js";
+import { PrismaWorkspaceRepository } from "./modules/workspaces/workspace.prisma-repo.js";
+import { WorkspaceService } from "./modules/workspaces/workspace.service.js";
 
 export function createApp({ workspaceRepo } = {}) {
   const app = express();
   app.use(express.json());
 
+  const repo = workspaceRepo || new PrismaWorkspaceRepository(getPrismaClient());
+  const service = new WorkspaceService(repo);
+
   app.get("/api/v1/health", (_req, res) => {
     return res.status(200).json({
       success: true,
-      message: `${serverConfig.appName} Clean Architecture API is running`,
+      message: `${serverConfig.appName} (Prisma + MongoDB) is running`,
       data: { status: "UP", version: serverConfig.version },
     });
   });
 
-  app.use("/api/v1/workspaces", createWorkspaceRouter(workspaceRepo));
+  app.get("/api/v1/workspaces", async (_req, res, next) => {
+    try {
+      const data = await service.listWorkspaces();
+      return res.status(200).json({ success: true, message: "Workspaces fetched", data });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
-  app.use((req, res) => {
-    return res.status(404).json({
-      success: false,
-      errorCode: "NOT_FOUND",
-      message: `Route ${req.method} ${req.originalUrl} not found`,
-    });
+  app.post("/api/v1/workspaces", async (req, res, next) => {
+    try {
+      const data = await service.createWorkspace({
+        name: req.body?.name,
+        ownerId: req.body?.ownerId,
+      });
+      return res.status(201).json({ success: true, message: "Workspace created", data });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.delete("/api/v1/workspaces/:id", async (req, res, next) => {
+    try {
+      await service.deleteWorkspace(req.params.id);
+      return res.status(204).end();
+    } catch (err) {
+      return next(err);
+    }
   });
 
   app.use((err, _req, res, _next) => {
-    const status = err.statusCode || 500;
-    return res.status(status).json({
+    return res.status(err.statusCode || 500).json({
       success: false,
       errorCode: err.errorCode || "INTERNAL_ERROR",
-      message: err.message || "Unexpected server error",
+      message: err.message || "Internal Server Error",
     });
   });
 
