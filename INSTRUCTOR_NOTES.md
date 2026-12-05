@@ -1,35 +1,16 @@
-# Instructor Explain Guide — Session 7: Prisma ORM, Local MongoDB & Repositories
+# Instructor Explain Guide — Session 8: Zod Validation Gate & Global Error Handler
 
-## Local MongoDB Setup (Live in Class)
-Prisma requires MongoDB to run as a **Replica Set** (because Prisma uses transactions for writes):
-
-### Option 1: Docker (1 Command)
+## Setup
 ```bash
-docker compose up -d
-```
-
-### Option 2: Native Local MongoDB (Without Docker)
-1. Start `mongod` with `--replSet rs0`:
-   ```bash
-   mongod --replSet rs0 --dbpath ./data/db
-   ```
-2. Initialize the replica set once in `mongosh`:
-   ```bash
-   mongosh --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })"
-   ```
-
-### Wire `.env`, Push Schema & Seed
-```bash
-cp .env.example .env
-npm run prisma:generate
-npm run prisma:push
-npm run db:seed
+npm install
 npm run dev
 ```
-Open Prisma Studio (`npm run prisma:studio`) or MongoDB Compass to inspect the live `users` and `workspaces` collections!
 
 ## Live Demos (~1.5h Session Flow)
-1. Walk through `prisma/schema.prisma` (`@map("_id") @db.ObjectId`, `onDelete: Cascade`, `@@index`, `@@map`).
-2. Explain `src/config/prisma-singleton.js` (`globalThis.__prismaClient` prevents socket pool leaks during `node --watch`).
-3. Show `src/modules/workspaces/workspace.prisma-repo.js` plugging into `WorkspaceService` and Express (`src/app.js`) with zero business-logic changes.
-4. Run `npm test` (4/4 unit & Express integration tests pass without needing MongoDB running).
+1. **Perimeter Validation with Zod (`src/middlewares/validate.js`)**:
+   - Walk through `objectIdSchema`, `createTaskSchema` (validating `params.workspaceId` and `body.title`/`priority`/`status` together), and the reusable `validate(schema)` middleware returning `422 VALIDATION_ERROR` with `{ field, message }` issues.
+2. **Operational vs. Programmer Errors (`src/utils/app-error.js`)**:
+   - Explain `AppError` (`isOperational = true`) vs unexpected bugs (`TypeError`, leaked DB errors).
+3. **Centralized Error Translation (`src/middlewares/error-handler.js`)**:
+   - Show how `formatErrorResponse` & `globalErrorHandler` translate Prisma `P2002` → `409`, `P2025` → `404`, `P2023` → `400`, pass through operational `AppError`s, and scrub stack traces on `500` errors in `"production"`.
+4. **Verify**: Run `npm test` (5/5 tests pass).
