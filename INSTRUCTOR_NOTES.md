@@ -1,54 +1,51 @@
-# Instructor Explain Guide — Session 3: Modern Node.js, Event Loop & Pure ESM
+# Instructor Explain Guide — Session 4 (Merged): Core Primitives, Streams, Raw HTTP & Express.js Fundamentals
 
-> **Branch**: `instructor/s03-event-loop-and-esm`  
-> **Student Lab Branch**: `student/s03-event-loop-and-esm-lab`  
-> **Slide Deck**: `Session_03_Modern_Nodejs_Event_Loop_and_ESM_v2.pptx`  
-> **Estimated Live Demo Flow**: ~90 minutes  
-
----
-
-## Live Demos (~1.5h Session Flow)
-
-### 1. Event Loop Priority — 5-Step Execution Order (`node src/demos/event-loop-order.js`)
-- Run the script live in the terminal to prove the exact 5-step Node.js execution order:
-  1. `Start (Synchronous)` — V8 Call Stack
-  2. `End (Synchronous)` — V8 Call Stack completes before any async queue drains
-  3. `process.nextTick (Microtask)` — Highest-priority Node.js microtask queue
-  4. `Promise.then (Microtask)` — Standard V8 Promise microtask queue
-  5. `Timeout Callback (0ms Timer)` — Timers phase (Macrotask queue)
-- **Key ESM Teaching Point**: Explain why `runEventLoopDemo()` wraps the calls inside `setImmediate()` — in Pure ESM (`"type": "module"`), top-level module evaluation executes inside a Promise microtask, so starting inside a fresh macrotask tick guarantees canonical `process.nextTick` → `Promise.then` ordering.
-
-### 2. Blocking vs. Non-Blocking Chunking, Pure ESM & MongoDB DTO Sanitization (`node src/demos/blocking-fix.js`)
-- **Demo 1 vs. Demo 2 (CPU Starvation vs. Chunking)**:
-  - Show `countPrimesBlocking(200_000)` freezing the 5ms `setInterval` heartbeat (`heartbeat ticks during work=0`).
-  - Show `countPrimesNonBlocking(200_000, 5000)` yielding via `await new Promise((resolve) => setImmediate(resolve))` so concurrent timers and HTTP requests keep firing.
-- **Demo 3 (Pure ESM File Resolution)**:
-  - Walk through `readPackageJsonAsync()`: no CommonJS `__dirname` or `fs.readFileSync`; uses `fileURLToPath(new URL("../../package.json", import.meta.url))` + `readFile(..., "utf8")` from `node:fs/promises`.
-- **Demo 4 (Async MongoDB I/O & PK/FK DTO Sanitization — Slides 8–10)**:
-  - Walk through `fetchAndSanitizeMongoDocument(rawDoc)`: simulates non-blocking DB network I/O, maps MongoDB's `_id` (Primary Key) to `id`, strips `passwordHash` using Modern JS object rest (`const { _id, passwordHash, ...safeFields } = rawDoc`), and preserves Foreign Keys (`workspaceId`).
-
-### 3. Fail-Fast Env Config & Nullish Coalescing (`src/config/env-validator.js`)
-- Explain fail-fast startup validation (`DATABASE_URL`, `JWT_SECRET`).
-- Compare `Number(source.TIMEOUT_MS) || 5000` (BUG: `"0"` becomes `5000`) vs. `Number(source.TIMEOUT_MS ?? 5000)` (preserves `0`).
-- Explain why `Object.freeze()` protects runtime config from accidental mutation.
-
-### 4. Native Node.js Tooling & Event Loop Lag Monitor (`package.json` & `src/utils/event-loop-monitor.js`)
-- Highlight zero-dependency scripts in `package.json`:
-  - `npm run dev` → `node --watch --watch-path=src --env-file-if-exists=.env src/server.js`
-  - `npm start` → `node --env-file-if-exists=.env src/server.js`
-- Run `node src/utils/event-loop-monitor.js` live to demonstrate Slide 16's Event Loop Lag Monitor (`performance.now()`, `lagMs > 50` warning, and `interval.unref()` so the monitor never blocks graceful exit).
+> **Branch**: `instructor/s04-streams-and-express-routing`  
+> **Student Lab Branch**: `student/s04-streams-and-express-lab`  
+> **Estimated Session Duration**: ~120 minutes (2 hours)
 
 ---
 
-## Student Lab Briefing (4 Parts on `student/s03-event-loop-and-esm-lab`)
+## 2-Hour Live Teaching Flow
 
-- **Part A (`src/config/env-validator.js`)**: Fail-fast check for `DATABASE_URL` & `JWT_SECRET`, fix `||` falsy bug with `??`, and `Object.freeze()` the returned config.
-- **Part B (`src/demos/event-loop-order.js`)**: Predict the exact 5-step execution order in `getExpectedEventLoopOrder()`.
-- **Part C (`src/demos/blocking-fix.js`)**: Refactor `countPrimesNonBlocking()` to yield via `setImmediate()` and implement Pure ESM `readPackageJsonAsync()`.
-- **Part D (`src/demos/blocking-fix.js`)**: Implement `fetchAndSanitizeMongoDocument(rawDoc)` to translate `_id` → `id`, strip `passwordHash`, and preserve Foreign Keys (`workspaceId`).
+### Part 1: Node.js Core Primitives & Raw `node:http` (60 min)
+
+1. **Buffers & Memory Safety (15 min) — `src/core/primitives.js`**
+   - Explain why Buffers exist outside V8's UTF-16 string heap.
+   - Show why `"مرحبا".length === 5` vs `Buffer.byteLength("مرحبا", "utf-8") === 10` (and `"🚀"` = `2` vs `4` bytes) and how `.length` truncates HTTP `Content-Length`.
+   - Show `createSafeZeroBuffer(size)` using `Buffer.alloc(size)` (zero-filled) vs `Buffer.allocUnsafe(size)` (uninitialized memory).
+
+2. **EventEmitter Lifecycle & Leak Prevention (15 min) — `AuditEventBus`**
+   - Walk through `this.once("ready", ...)` for one-time initialization, `this.on("audit", ...)` for pub/sub decoupling, and `this.on("error", ...)` to prevent unhandled EventEmitter crashes.
+   - Demonstrate `subscribeScoped(eventName, handler)` returning `() => this.off(eventName, handler)` to prevent listener leaks.
+
+3. **Streams, `Transform` & Backpressure (15 min) — `node src/demos/backpressure-and-transform.js`**
+   - Run `node src/demos/backpressure-and-transform.js` live:
+     - `createPiiRedactingTransform()` inside `pipeline()` redacting emails and `Bearer` tokens chunk-by-chunk.
+     - Backpressure demo (`highWaterMark: 16`, `slowWriter.write()` returning `false`, pausing until `'drain'`).
+
+4. **Raw `node:http` Streaming Server (15 min) — `npm run dev` / `node src/core/raw-http-stream.js`**
+   - Test endpoints with `curl.exe`:
+     - `curl.exe -i http://localhost:3000/api/v1/greeting` (exact UTF-8 `Content-Length`)
+     - `curl.exe -i -H "Accept-Encoding: gzip" --compressed http://localhost:3000/api/v1/export` (`pipeline()` + `createGzip()`)
+     - `curl.exe -i -X POST http://localhost:3000/api/v1/ingest -H "Content-Type: application/json" -d "{\"task\":\"Learn Streams\"}"` (`readJsonBodyWithLimit(req, 1024)` returning `201`, `400`, or `413`)
+     - `curl.exe http://localhost:3000/api/v1/audit`
 
 ---
 
-## Verification
+### Part 2: Transitioning to Express.js Routing & Middleware (60 min)
 
-Run `npm test` — all **7/7 tests** must pass (1 in `tests/base.test.js` + 6 in `tests/s03.test.js`).
+5. **Why Express? `app.js` vs `server.js` (15 min) — `npm run start:express`**
+   - Contrast manual `readJsonBodyWithLimit` in `raw-http-stream.js` with `app.use(express.json())` in `src/app.js`.
+   - Explain why `createApp()` lives in `src/app.js` while `app.listen()` lives in `src/server.js` (zero-port-conflict testability).
+
+6. **Correlation-ID Middleware (10 min) — `src/middlewares/request-context.js`**
+   - Show `requestContextMiddleware`: reads `req.headers["x-request-id"]` or generates `crypto.randomUUID()`, sets `X-Request-Id` response header, and calls `next()`.
+
+7. **Nested Routers (`mergeParams`) & `ERR_HTTP_HEADERS_SENT` (20 min)**
+   - Walk through `src/routes/workspace-router.js` mounting `createTaskRouter()` with `{ mergeParams: true }` on `/:workspaceId/tasks`.
+   - Walk through `src/routes/task-handler.js` showing how missing `return` on `res.status(422).json(...)` triggers `ERR_HTTP_HEADERS_SENT`.
+
+8. **404 Catch-All, 4-Arg Error Middleware & Verification (15 min)**
+   - Show the 404 catch-all and 4-argument `(err, req, res, _next)` error handler in `src/app.js` catching malformed JSON (`400 BAD_JSON`).
+   - Run `npm test` — all **13/13 tests** must pass (1 in `tests/base.test.js` + 8 in `tests/s04.test.js` + 4 in `tests/s04-express.test.js`).
