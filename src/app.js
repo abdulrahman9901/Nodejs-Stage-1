@@ -1,64 +1,69 @@
 import express from "express";
-import { AppError } from "./utils/app-error.js";
-import { createTaskSchema, taskQuerySchema, validate } from "./middlewares/validate.js";
-import { globalErrorHandler } from "./middlewares/error-handler.js";
+import { AuthService } from "./modules/auth/auth.service.js";
+import { verifyJwt } from "./modules/auth/crypto-auth.js";
 
-export function createApp() {
+export function createApp(authService = new AuthService()) {
   const app = express();
-  const tasks = [];
-
   app.use(express.json());
 
-  app.get("/api/v1/workspaces/:workspaceId/tasks", validate(taskQuerySchema), (req, res) => {
-    const { workspaceId } = req.params;
-    const { page, limit } = req.query;
-    const items = tasks.filter((t) => t.workspaceId === workspaceId);
-    const start = (page - 1) * limit;
-    return res.status(200).json({
-      success: true,
-      message: "Tasks fetched",
-      data: {
-        items: items.slice(start, start + limit),
-        pagination: { page, limit, total: items.length },
-      },
-    });
-  });
-
-  app.post("/api/v1/workspaces/:workspaceId/tasks", validate(createTaskSchema), (req, res, next) => {
-    const { workspaceId } = req.params;
-    const { title, priority, status } = req.body;
-
-    // Simulate Prisma P2002 unique constraint if same title exists in same workspace
-    const duplicate = tasks.some(
-      (t) => t.workspaceId === workspaceId && t.title.toLowerCase() === title.toLowerCase()
-    );
-    if (duplicate) {
-      const prismaErr = new Error("Unique constraint failed on the fields: (`workspaceId`,`title`)");
-      prismaErr.code = "P2002";
-      return next(prismaErr);
+  app.post("/api/v1/auth/register", async (req, res, next) => {
+    try {
+      const user = await authService.register(req.body || {});
+      return res.status(201).json({
+        success: true,
+        message: "User registered",
+        data: user,
+      });
+    } catch (err) {
+      return next(err);
     }
+  });
 
-    const created = {
-      id: `task_${tasks.length + 1}`,
-      workspaceId,
-      title,
-      priority,
-      status,
-    };
-    tasks.push(created);
+  app.post("/api/v1/auth/login", async (req, res, next) => {
+    try {
+      const result = await authService.login(req.body || {});
+      return res.status(200).json({
+        success: true,
+        message: "Login successful",
+        data: result,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
-    return res.status(201).json({
-      success: true,
-      message: "Task created",
-      data: created,
+  app.get("/api/v1/auth/me", (req, res) => {
+    const authHeader = req.headers?.authorization || "";
+    if (!authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        errorCode: "UNAUTHENTICATED",
+        message: "Missing or invalid Bearer token",
+      });
+    }
+    try {
+      const decoded = verifyJwt(authHeader.slice("Bearer ".length).trim(), authService.jwtSecret);
+      return res.status(200).json({
+        success: true,
+        message: "Current user fetched",
+        data: { id: decoded.sub, email: decoded.email, role: decoded.role },
+      });
+    } catch {
+      return res.status(401).json({
+        success: false,
+        errorCode: "UNAUTHENTICATED",
+        message: "Invalid or expired token",
+      });
+    }
+  });
+
+  app.use((err, _req, res, _next) => {
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      errorCode: err.errorCode || "INTERNAL_ERROR",
+      message: err.message || "Internal Server Error",
     });
   });
-
-  app.use((req, _res, next) => {
-    return next(new AppError(`Route ${req.method} ${req.originalUrl} not found`, 404, "NOT_FOUND"));
-  });
-
-  app.use(globalErrorHandler);
 
   return app;
 }
