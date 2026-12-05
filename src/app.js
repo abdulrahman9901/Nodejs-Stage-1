@@ -1,40 +1,64 @@
 import express from "express";
-import { serverConfig } from "./config/server-config.js";
-import { getPrismaClient } from "./config/prisma-singleton.js";
-import { PrismaWorkspaceRepository } from "./modules/workspaces/workspace.prisma-repo.js";
-import { createWorkspaceRouter } from "./modules/workspaces/workspace.routes.js";
+import { AppError } from "./utils/app-error.js";
+import { createTaskSchema, taskQuerySchema, validate } from "./middlewares/validate.js";
+import { globalErrorHandler } from "./middlewares/error-handler.js";
 
-export function createApp({ workspaceRepo } = {}) {
+export function createApp() {
   const app = express();
+  const tasks = [];
+
   app.use(express.json());
 
-  const repo = workspaceRepo || new PrismaWorkspaceRepository(getPrismaClient());
-
-  app.get("/api/v1/health", (_req, res) => {
+  app.get("/api/v1/workspaces/:workspaceId/tasks", validate(taskQuerySchema), (req, res) => {
+    const { workspaceId } = req.params;
+    const { page, limit } = req.query;
+    const items = tasks.filter((t) => t.workspaceId === workspaceId);
+    const start = (page - 1) * limit;
     return res.status(200).json({
       success: true,
-      message: `${serverConfig.appName} (Prisma + MongoDB) is running`,
-      data: { status: "UP", version: serverConfig.version },
+      message: "Tasks fetched",
+      data: {
+        items: items.slice(start, start + limit),
+        pagination: { page, limit, total: items.length },
+      },
     });
   });
 
-  app.use("/api/v1/workspaces", createWorkspaceRouter(repo));
+  app.post("/api/v1/workspaces/:workspaceId/tasks", validate(createTaskSchema), (req, res, next) => {
+    const { workspaceId } = req.params;
+    const { title, priority, status } = req.body;
 
-  app.use((req, res) => {
-    return res.status(404).json({
-      success: false,
-      errorCode: "NOT_FOUND",
-      message: `Route ${req.method} ${req.originalUrl} not found`,
+    // Simulate Prisma P2002 unique constraint if same title exists in same workspace
+    const duplicate = tasks.some(
+      (t) => t.workspaceId === workspaceId && t.title.toLowerCase() === title.toLowerCase()
+    );
+    if (duplicate) {
+      const prismaErr = new Error("Unique constraint failed on the fields: (`workspaceId`,`title`)");
+      prismaErr.code = "P2002";
+      return next(prismaErr);
+    }
+
+    const created = {
+      id: `task_${tasks.length + 1}`,
+      workspaceId,
+      title,
+      priority,
+      status,
+    };
+    tasks.push(created);
+
+    return res.status(201).json({
+      success: true,
+      message: "Task created",
+      data: created,
     });
   });
 
-  app.use((err, _req, res, _next) => {
-    return res.status(err.statusCode || 500).json({
-      success: false,
-      errorCode: err.errorCode || "INTERNAL_ERROR",
-      message: err.message || "Internal Server Error",
-    });
+  app.use((req, _res, next) => {
+    return next(new AppError(`Route ${req.method} ${req.originalUrl} not found`, 404, "NOT_FOUND"));
   });
+
+  app.use(globalErrorHandler);
 
   return app;
 }
