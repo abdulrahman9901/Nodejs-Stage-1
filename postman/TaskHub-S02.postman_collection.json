@@ -1,0 +1,254 @@
+{
+  "info": {
+    "name": "TaskHub — Session 2: HTTP, REST & Envelopes",
+    "description": "Hands-on Postman collection for testing TaskHub S02 contract-server.js status codes (200, 201, 204, 400, 404, 409, 422), PATCH partial updates, and pm.test() assertions.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. List Workspaces (200 OK)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Envelope success is true', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.test('Returns workspace array', () => pm.expect(Array.isArray(pm.response.json().data)).to.eql(true));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/workspaces"
+      }
+    },
+    {
+      "name": "2. Get Workspace by ID (200 OK)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Envelope success is true', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.test('Returns requested workspace ws-1', () => pm.expect(pm.response.json().data.id).to.eql('ws-1'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/workspaces/ws-1"
+      }
+    },
+    {
+      "name": "3. Create Workspace (201 Created)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('Envelope success is true', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.test('Returns created workspace', () => pm.expect(pm.response.json().data.name).to.eql('Product'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Product\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/workspaces"
+      }
+    },
+    {
+      "name": "4. Create Workspace — Validation Error (422)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 422', () => pm.response.to.have.status(422));",
+              "pm.test('Envelope success is false', () => pm.expect(pm.response.json().success).to.eql(false));",
+              "pm.test('ErrorCode is VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "pm.test('Errors array contains name field error', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.errors).to.be.an('array');",
+              "  pm.expect(body.errors[0].field).to.eql('name');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/workspaces"
+      }
+    },
+    {
+      "name": "5. Create Workspace — Malformed JSON (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"name\": \"Broken JSON\""
+        },
+        "url": "{{baseUrl}}/api/v1/workspaces"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+              "pm.test('Envelope success is false', () => pm.expect(pm.response.json().success).to.eql(false));",
+              "pm.test('ErrorCode is BAD_JSON', () => pm.expect(pm.response.json().errorCode).to.eql('BAD_JSON'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Create Workspace — Duplicate Name (409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Engineering\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/workspaces"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('Envelope success is false', () => pm.expect(pm.response.json().success).to.eql(false));",
+              "pm.test('ErrorCode is CONFLICT', () => pm.expect(pm.response.json().errorCode).to.eql('CONFLICT'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Partial Update Workspace — PATCH (200 OK)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Envelope success is true', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.test('Workspace renamed', () => pm.expect(pm.response.json().data.name).to.eql('Product Design'));",
+              "pm.test('UpdatedAt timestamp is present', () => pm.expect(pm.response.json().data.updatedAt).to.be.a('string'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Product Design\"\n}"
+        },
+        "url": "{{baseUrl}}/api/v1/workspaces/ws-2"
+      }
+    },
+    {
+      "name": "8. Delete Workspace (204 No Content)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 204', () => pm.response.to.have.status(204));",
+              "pm.test('Response body is empty', () => pm.expect(pm.response.text()).to.eql(''));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/workspaces/ws-2"
+      }
+    },
+    {
+      "name": "9. Delete Unknown Workspace (404 Not Found)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/workspaces/does-not-exist"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+              "pm.test('Envelope success is false', () => pm.expect(pm.response.json().success).to.eql(false));",
+              "pm.test('ErrorCode is NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('NOT_FOUND'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
