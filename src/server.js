@@ -8,7 +8,7 @@ if (isDirectRun) {
   const app = createApp();
   app.listen(serverConfig.port, serverConfig.host, () => {
     console.log(
-      `[BOOT] ${serverConfig.appName} (Express) listening on http://${serverConfig.host}:${serverConfig.port}`
+      `[BOOT] ${serverConfig.appName} (Prisma + MongoDB) listening on http://${serverConfig.host}:${serverConfig.port}`
     );
   });
 }
