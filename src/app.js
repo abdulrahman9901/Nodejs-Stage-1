@@ -1,6 +1,10 @@
 import express from "express";
 import { AuthService } from "./modules/auth/auth.service.js";
-import { verifyJwt } from "./modules/auth/crypto-auth.js";
+import {
+  authenticate,
+  authorizeRoles,
+  verifyWebhookHmac,
+} from "./middlewares/auth-guards.js";
 
 export function createApp(authService = new AuthService()) {
   const app = express();
@@ -32,30 +36,43 @@ export function createApp(authService = new AuthService()) {
     }
   });
 
-  app.get("/api/v1/auth/me", (req, res) => {
-    const authHeader = req.headers?.authorization || "";
-    if (!authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        errorCode: "UNAUTHENTICATED",
-        message: "Missing or invalid Bearer token",
-      });
-    }
-    try {
-      const decoded = verifyJwt(authHeader.slice("Bearer ".length).trim(), authService.jwtSecret);
+  app.get("/api/v1/auth/me", authenticate(authService.jwtSecret), (req, res) => {
+    return res.status(200).json({
+      success: true,
+      message: "Current user fetched",
+      data: req.user,
+    });
+  });
+
+  // RBAC: Authentication (401) -> Role-Based Authorization (403)
+  app.get(
+    "/api/v1/auth/users",
+    authenticate(authService.jwtSecret),
+    authorizeRoles("ADMIN", "MANAGER"),
+    (_req, res) => {
       return res.status(200).json({
         success: true,
-        message: "Current user fetched",
-        data: { id: decoded.sub, email: decoded.email, role: decoded.role },
-      });
-    } catch {
-      return res.status(401).json({
-        success: false,
-        errorCode: "UNAUTHENTICATED",
-        message: "Invalid or expired token",
+        message: "Users fetched",
+        data: authService.listUsers(),
       });
     }
-  });
+  );
+
+  // HMAC-SHA256 Webhook Integrity Verification (X-TaskHub-Signature)
+  app.post(
+    "/api/v1/webhooks/tasks",
+    verifyWebhookHmac(authService.webhookSecret),
+    (req, res) => {
+      return res.status(200).json({
+        success: true,
+        message: "Webhook verified",
+        data: {
+          event: req.body?.event || "unknown",
+          received: true,
+        },
+      });
+    }
+  );
 
   app.use((err, _req, res, _next) => {
     return res.status(err.statusCode || 500).json({

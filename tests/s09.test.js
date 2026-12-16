@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {
   hashPassword,
   verifyPassword,
+  signHmac,
+  verifyHmac,
   signJwt,
   verifyJwt,
   sanitizeUserDto,
 } from "../src/modules/auth/crypto-auth.js";
+import { AuthService } from "../src/modules/auth/auth.service.js";
 import { createApp } from "../src/app.js";
 
 test("S09: Salted async scrypt password hashes differ for same password and verify accurately", async () => {
@@ -93,6 +96,84 @@ test("S09: Auth endpoints hash passwords, strip DTOs, issue JWTs, serve /auth/me
     assert.equal(meRes.status, 200);
     const meBody = await meRes.json();
     assert.equal(meBody.data.email, "sara@taskhub.dev");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("S09: HMAC-SHA256 signs payloads, verifies authentic signatures, and rejects tampering", () => {
+  const secret = "taskhub_webhook_signing_secret";
+  const payload = JSON.stringify({ event: "task.completed", taskId: "t_42" });
+  const sig = signHmac(payload, secret, "hex");
+
+  assert.equal(verifyHmac(payload, sig, secret, "hex"), true);
+  assert.equal(verifyHmac(JSON.stringify({ event: "task.deleted", taskId: "t_42" }), sig, secret, "hex"), false);
+  assert.equal(verifyHmac(payload, sig, "wrong_secret", "hex"), false);
+  assert.equal(verifyHmac(payload, "short", secret, "hex"), false);
+});
+
+test("S09: RBAC enforces 401 vs 403 on /api/v1/auth/users and HMAC protects /api/v1/webhooks/tasks", async () => {
+  const authService = new AuthService("test_jwt_secret", "test_webhook_secret");
+  await authService.register({ email: "member@taskhub.dev", name: "Mona", password: "Password123!", role: "MEMBER" });
+  await authService.register({ email: "admin@taskhub.dev", name: "Omar", password: "Password123!", role: "ADMIN" });
+
+  const { accessToken: memberToken } = await authService.login({ email: "member@taskhub.dev", password: "Password123!" });
+  const { accessToken: adminToken } = await authService.login({ email: "admin@taskhub.dev", password: "Password123!" });
+
+  const app = createApp(authService);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. RBAC: Unauthenticated -> 401
+    const noAuth = await fetch(`${baseUrl}/api/v1/auth/users`);
+    assert.equal(noAuth.status, 401);
+
+    // 2. RBAC: Authenticated MEMBER -> 403 FORBIDDEN_ROLE
+    const memberRes = await fetch(`${baseUrl}/api/v1/auth/users`, {
+      headers: { Authorization: `Bearer ${memberToken}` },
+    });
+    assert.equal(memberRes.status, 403);
+    const memberBody = await memberRes.json();
+    assert.equal(memberBody.errorCode, "FORBIDDEN_ROLE");
+
+    // 3. RBAC: Authenticated ADMIN -> 200 OK with sanitized users
+    const adminRes = await fetch(`${baseUrl}/api/v1/auth/users`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminRes.status, 200);
+    const adminBody = await adminRes.json();
+    assert.equal(adminBody.data.length, 2);
+    assert.equal("passwordHash" in adminBody.data[0], false);
+
+    // 4. Webhook HMAC: Missing or tampered signature -> 401
+    const webhookPayload = { event: "task.created", taskId: "t_99" };
+    const badWebhook = await fetch(`${baseUrl}/api/v1/webhooks/tasks`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-TaskHub-Signature": "deadbeef",
+      },
+      body: JSON.stringify(webhookPayload),
+    });
+    assert.equal(badWebhook.status, 401);
+
+    // 5. Webhook HMAC: Valid HMAC-SHA256 signature -> 200 OK
+    const validSig = signHmac(JSON.stringify(webhookPayload), "test_webhook_secret", "hex");
+    const okWebhook = await fetch(`${baseUrl}/api/v1/webhooks/tasks`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-TaskHub-Signature": validSig,
+      },
+      body: JSON.stringify(webhookPayload),
+    });
+    assert.equal(okWebhook.status, 200);
+    const okWebhookBody = await okWebhook.json();
+    assert.equal(okWebhookBody.data.event, "task.created");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

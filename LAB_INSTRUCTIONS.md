@@ -1,25 +1,30 @@
-# Student Lab — Session 9: Password Hashing, JWTs & User Enumeration Defense
+# Student Lab — Session 9: Password Hashing, HMAC, JWTs & RBAC
 
 ## Setup
 ```bash
 npm install
 ```
 
-## Part A: Fix Password Hashing, JWT Verification & DTO Leaks (~20 min)
+## Part A: Fix Password Hashing, HMAC, JWT Verification & DTO Leaks (~20 min)
 1. Open `src/modules/auth/crypto-auth.js`.
 2. **`hashPassword(plainPassword)`**: Generate a 16-byte random hex salt and derive a 64-byte key with `await scryptAsync(plainPassword, salt, 64)`, returning `"${salt}:${derived}"`.
 3. **`verifyPassword(plainPassword, storedHash)`**: Split the stored salt and hash, re-derive the key asynchronously with `await scryptAsync(...)`, verify matching byte lengths, and compare with `crypto.timingSafeEqual`.
-4. **`verifyJwt(token, secret)`**:
-   - Recompute the expected HMAC-SHA256 signature (`base64url`) over `"${header}.${body}"`.
-   - Reject mismatched or different-length signatures by throwing `new Error("INVALID_SIGNATURE")`.
+4. **`verifyHmac(payload, signature, secret, encoding = "hex")`**:
+   - Recompute `expected = signHmac(payload, secret, encoding)`.
+   - Convert both strings to `Buffer`, return `false` if lengths differ, and compare using `crypto.timingSafeEqual`.
+5. **`verifyJwt(token, secret)`**:
+   - Verify `"${header}.${body}"` against `sig` using `verifyHmac(..., "base64url")`, throwing `new Error("INVALID_SIGNATURE")` on failure.
    - Decode the payload and reject expired tokens (`decoded.exp < Math.floor(Date.now() / 1000)`) by throwing `new Error("TOKEN_EXPIRED")`.
-5. **`sanitizeUserDto(user)`**: Strip `passwordHash` before returning the user object.
+6. **`sanitizeUserDto(user)`**: Strip `passwordHash` before returning the user object.
 
-## Part B: Fix the User Enumeration Vulnerability (~15 min)
+## Part B: Fix User Enumeration & Implement the RBAC Guard (~15 min)
 1. Open `src/modules/auth/auth.service.js` and inspect `login({ email, password })`.
-2. Right now, it returns `404 "User with that email does not exist"` for unknown emails and `401 "Incorrect password for this account"` for wrong passwords — allowing attackers to enumerate registered emails!
-3. Fix `login()` so **both** missing user and wrong password throw `statusCode = 401` (`errorCode = "INVALID_CREDENTIALS"`) with the exact same message: `"Invalid email or password"`.
+   - Fix `login()` so **both** missing user and wrong password throw `statusCode = 401` (`errorCode = "INVALID_CREDENTIALS"`) with the exact same message: `"Invalid email or password"`.
+2. Open `src/middlewares/auth-guards.js` and implement **`authorizeRoles(...allowedRoles)`**:
+   - If `!req.user` → return `401` with `errorCode: "UNAUTHENTICATED"`.
+   - If `!allowedRoles.includes(req.user.role)` → return `403` with `errorCode: "FORBIDDEN_ROLE"`.
+   - Otherwise call `next()`.
 
 ## Part C: Verify (~10 min)
-1. Run `npm test` — all 5 security tests must pass!
-2. Run `npm run dev` and test `POST /api/v1/auth/register` and `POST /api/v1/auth/login` and `GET /api/v1/auth/me` (with Bearer token) in Postman.
+1. Run `npm test` — all **7/7** security tests must pass!
+2. Run `npm run dev` and test `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `GET /api/v1/auth/users` (`403` for `MEMBER`, `200` for `ADMIN`/`MANAGER`), and `POST /api/v1/webhooks/tasks` (with `X-TaskHub-Signature`) in Postman.

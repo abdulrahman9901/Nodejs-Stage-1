@@ -6,8 +6,12 @@ import {
 } from "./crypto-auth.js";
 
 export class AuthService {
-  constructor(jwtSecret = "taskhub_s09_jwt_secret") {
+  constructor(
+    jwtSecret = "taskhub_s09_jwt_secret",
+    webhookSecret = "taskhub_s09_webhook_secret"
+  ) {
     this.jwtSecret = jwtSecret;
+    this.webhookSecret = webhookSecret;
     this.users = [];
   }
 
@@ -72,5 +76,9 @@ export class AuthService {
       accessToken,
       user: sanitizeUserDto(user),
     };
+  }
+
+  listUsers() {
+    return this.users.map(sanitizeUserDto);
   }
 }
