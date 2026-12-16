@@ -6,6 +6,7 @@ import {
   authorizeRoles,
   verifyWebhookHmac,
 } from "../../middlewares/auth-guards.js";
+import { validate, registerSchema } from "../../middlewares/validate.js";
 
 /**
  * Composition root for the Auth module:
@@ -15,7 +16,7 @@ export function createAuthRouter(authService = new AuthService()) {
   const controller = new AuthController(authService);
   const router = Router();
 
-  router.post("/register", controller.register);
+  router.post("/register", validate(registerSchema), controller.register);
   router.post("/login", controller.login);
   router.post("/refresh", controller.refresh);
   router.post("/logout", controller.logout);

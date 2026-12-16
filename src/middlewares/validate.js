@@ -16,6 +16,15 @@ export const createTaskSchema = z.object({
   }),
 });
 
+export const registerSchema = z.object({
+  body: z.object({
+    email: z.string().trim().toLowerCase().email("Valid email is required"),
+    name: z.string().trim().min(1).max(80).default("Member"),
+    password: z.string().min(6, "Password must be at least 6 characters"),
+    role: z.enum(["ADMIN", "MANAGER", "MEMBER"]).default("MEMBER"),
+  }),
+});
+
 export const taskQuerySchema = z.object({
   params: z.object({
     workspaceId: objectIdSchema,

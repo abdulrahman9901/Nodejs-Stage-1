@@ -243,3 +243,58 @@ test("S09: Dual-token login sets HttpOnly refreshToken cookie, /refresh issues n
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("S09: Full middleware chain on POST /workspaces/:workspaceId/tasks enforces 401 -> 403 -> 422 -> 201", async () => {
+  const authService = new AuthService("test_jwt", "test_webhook", "test_refresh");
+  await authService.register({ email: "member2@taskhub.dev", name: "Ali", password: "Password123!", role: "MEMBER" });
+  await authService.register({ email: "admin2@taskhub.dev", name: "Laila", password: "Password123!", role: "ADMIN" });
+
+  const { accessToken: memberToken } = await authService.login({ email: "member2@taskhub.dev", password: "Password123!" });
+  const { accessToken: adminToken } = await authService.login({ email: "admin2@taskhub.dev", password: "Password123!" });
+
+  const app = createApp(authService);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const { port } = server.address();
+  const wsId = "65f1a9c0e4b0a1d2c3f4e5a6";
+  const url = `http://127.0.0.1:${port}/api/v1/workspaces/${wsId}/tasks`;
+
+  try {
+    // 1. No token -> 401 UNAUTHENTICATED (authenticate)
+    const r401 = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Ship S09" }),
+    });
+    assert.equal(r401.status, 401);
+
+    // 2. MEMBER role -> 403 FORBIDDEN_ROLE (authorizeRoles)
+    const r403 = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${memberToken}` },
+      body: JSON.stringify({ title: "Ship S09" }),
+    });
+    assert.equal(r403.status, 403);
+
+    // 3. ADMIN role + invalid body -> 422 VALIDATION_ERROR (validate)
+    const r422 = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ title: "ab" }),
+    });
+    assert.equal(r422.status, 422);
+
+    // 4. ADMIN role + valid body -> 201 Created (controller)
+    const r201 = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ title: "  Ship S09 Auth Pipeline  " }),
+    });
+    assert.equal(r201.status, 201);
+    const body = await r201.json();
+    assert.equal(body.data.title, "Ship S09 Auth Pipeline");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
