@@ -1,78 +1,15 @@
 import express from "express";
 import { AuthService } from "./modules/auth/auth.service.js";
-import {
-  authenticate,
-  authorizeRoles,
-  verifyWebhookHmac,
-} from "./middlewares/auth-guards.js";
+import { createAuthRouter, createWebhookRouter } from "./modules/auth/auth.routes.js";
+import { createTaskRouter } from "./modules/tasks/task.routes.js";
 
 export function createApp(authService = new AuthService()) {
   const app = express();
   app.use(express.json());
 
-  app.post("/api/v1/auth/register", async (req, res, next) => {
-    try {
-      const user = await authService.register(req.body || {});
-      return res.status(201).json({
-        success: true,
-        message: "User registered",
-        data: user,
-      });
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-  app.post("/api/v1/auth/login", async (req, res, next) => {
-    try {
-      const result = await authService.login(req.body || {});
-      return res.status(200).json({
-        success: true,
-        message: "Login successful",
-        data: result,
-      });
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-  app.get("/api/v1/auth/me", authenticate(authService.jwtSecret), (req, res) => {
-    return res.status(200).json({
-      success: true,
-      message: "Current user fetched",
-      data: req.user,
-    });
-  });
-
-  // RBAC: Authentication (401) -> Role-Based Authorization (403)
-  app.get(
-    "/api/v1/auth/users",
-    authenticate(authService.jwtSecret),
-    authorizeRoles("ADMIN", "MANAGER"),
-    (_req, res) => {
-      return res.status(200).json({
-        success: true,
-        message: "Users fetched",
-        data: authService.listUsers(),
-      });
-    }
-  );
-
-  // HMAC-SHA256 Webhook Integrity Verification (X-TaskHub-Signature)
-  app.post(
-    "/api/v1/webhooks/tasks",
-    verifyWebhookHmac(authService.webhookSecret),
-    (req, res) => {
-      return res.status(200).json({
-        success: true,
-        message: "Webhook verified",
-        data: {
-          event: req.body?.event || "unknown",
-          received: true,
-        },
-      });
-    }
-  );
+  app.use("/api/v1/auth", createAuthRouter(authService));
+  app.use("/api/v1/webhooks", createWebhookRouter(authService));
+  app.use("/api/v1/workspaces/:workspaceId/tasks", createTaskRouter(authService.jwtSecret));
 
   app.use((err, _req, res, _next) => {
     return res.status(err.statusCode || 500).json({
