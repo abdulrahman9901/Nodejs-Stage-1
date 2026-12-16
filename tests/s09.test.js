@@ -178,3 +178,68 @@ test("S09: RBAC enforces 401 vs 403 on /api/v1/auth/users and HMAC protects /api
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("S09: Dual-token login sets HttpOnly refreshToken cookie, /refresh issues new accessToken, and /logout revokes it", async () => {
+  const app = createApp(new AuthService("test_jwt", "test_webhook", "test_refresh"));
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "nadia@taskhub.dev", name: "Nadia", password: "Password123!" }),
+    });
+
+    const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "nadia@taskhub.dev", password: "Password123!" }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginBody = await loginRes.json();
+    assert.ok(loginBody.data.accessToken);
+    assert.equal("refreshToken" in loginBody.data, false, "Refresh token must stay in HttpOnly cookie, not JSON");
+
+    const setCookie = loginRes.headers.get("set-cookie") || "";
+    assert.ok(setCookie.includes("refreshToken="));
+    assert.ok(setCookie.toLowerCase().includes("httponly"));
+    const cookiePair = setCookie.split(";")[0];
+
+    // 1. Missing refresh cookie -> 401
+    const noCookieRes = await fetch(`${baseUrl}/api/v1/auth/refresh`, { method: "POST" });
+    assert.equal(noCookieRes.status, 401);
+
+    // 2. Valid HttpOnly refresh cookie -> 200 + fresh accessToken that works on /auth/me
+    const refreshRes = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+      method: "POST",
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(refreshRes.status, 200);
+    const refreshBody = await refreshRes.json();
+    assert.ok(refreshBody.data.accessToken);
+
+    const meRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${refreshBody.data.accessToken}` },
+    });
+    assert.equal(meRes.status, 200);
+
+    // 3. Logout revokes refresh token -> subsequent /refresh returns 401
+    const logoutRes = await fetch(`${baseUrl}/api/v1/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const afterLogoutRes = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
+      method: "POST",
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(afterLogoutRes.status, 401);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

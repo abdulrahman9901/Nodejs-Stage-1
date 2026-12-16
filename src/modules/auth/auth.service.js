@@ -2,17 +2,21 @@ import {
   hashPassword,
   verifyPassword,
   signJwt,
+  verifyJwt,
   sanitizeUserDto,
 } from "./crypto-auth.js";
 
 export class AuthService {
   constructor(
     jwtSecret = "taskhub_s09_jwt_secret",
-    webhookSecret = "taskhub_s09_webhook_secret"
+    webhookSecret = "taskhub_s09_webhook_secret",
+    refreshSecret = "taskhub_s09_refresh_secret"
   ) {
     this.jwtSecret = jwtSecret;
     this.webhookSecret = webhookSecret;
+    this.refreshSecret = refreshSecret;
     this.users = [];
+    this.revokedRefreshTokens = new Set();
   }
 
   async register({ email, name, password, role = "MEMBER" }) {
@@ -61,11 +65,61 @@ export class AuthService {
       this.jwtSecret,
       900
     );
+    const refreshToken = signJwt(
+      { sub: user.id },
+      this.refreshSecret,
+      7 * 24 * 3600
+    );
+
+    return {
+      accessToken,
+      refreshToken,
+      user: sanitizeUserDto(user),
+    };
+  }
+
+  refresh(refreshToken) {
+    if (!refreshToken || this.revokedRefreshTokens.has(refreshToken)) {
+      const err = new Error("Invalid or revoked refresh token");
+      err.statusCode = 401;
+      err.errorCode = "INVALID_REFRESH_TOKEN";
+      throw err;
+    }
+
+    let decoded;
+    try {
+      decoded = verifyJwt(refreshToken, this.refreshSecret);
+    } catch {
+      const err = new Error("Invalid or expired refresh token");
+      err.statusCode = 401;
+      err.errorCode = "INVALID_REFRESH_TOKEN";
+      throw err;
+    }
+
+    const user = this.users.find((u) => u.id === decoded.sub);
+    if (!user) {
+      const err = new Error("User not found");
+      err.statusCode = 401;
+      err.errorCode = "INVALID_REFRESH_TOKEN";
+      throw err;
+    }
+
+    const accessToken = signJwt(
+      { sub: user.id, email: user.email, role: user.role },
+      this.jwtSecret,
+      900
+    );
 
     return {
       accessToken,
       user: sanitizeUserDto(user),
     };
+  }
+
+  logout(refreshToken) {
+    if (refreshToken) {
+      this.revokedRefreshTokens.add(refreshToken);
+    }
   }
 
   listUsers() {
