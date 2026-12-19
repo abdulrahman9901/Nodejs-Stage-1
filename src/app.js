@@ -47,8 +47,8 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
     ? "taskhub_s11_jwt_secret"
     : initialTasksOrOptions.jwtSecret || "taskhub_s11_jwt_secret";
   const authService = isArray
-    ? new AuthService({ jwtSecret })
-    : initialTasksOrOptions.authService || new AuthService({ jwtSecret });
+    ? new AuthService(jwtSecret)
+    : initialTasksOrOptions.authService || new AuthService(jwtSecret);
 
   const app = express();
   const tasks = initialTasks.map((t) => ({ ...t }));
