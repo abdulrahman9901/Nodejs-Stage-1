@@ -1,8 +1,10 @@
 import { canDeleteWorkspace } from "../../middlewares/security-guards.js";
+import { APP_EVENTS } from "../../utils/event-bus.js";
 
 export class WorkspaceService {
-  constructor(workspaceRepo) {
+  constructor(workspaceRepo, eventBus = null) {
     this.workspaceRepo = workspaceRepo; // Constructor Dependency Injection
+    this.eventBus = eventBus;
   }
 
   sanitize(workspace) {
@@ -12,7 +14,9 @@ export class WorkspaceService {
 
   async listWorkspaces() {
     const items = await this.workspaceRepo.findAll();
-    return items.map((w) => this.sanitize(w));
+    const result = items.map((w) => this.sanitize(w));
+    this.eventBus?.emit(APP_EVENTS.WORKSPACE_LISTED, { count: result.length });
+    return result;
   }
 
   async getWorkspaceById(id) {
@@ -23,7 +27,9 @@ export class WorkspaceService {
       err.errorCode = "NOT_FOUND";
       throw err;
     }
-    return this.sanitize(found);
+    const dto = this.sanitize(found);
+    this.eventBus?.emit(APP_EVENTS.WORKSPACE_FETCHED, { workspaceId: dto.id });
+    return dto;
   }
 
   async createWorkspace({ name, ownerId }) {
@@ -44,7 +50,13 @@ export class WorkspaceService {
     }
 
     const created = await this.workspaceRepo.create({ name: cleanName, ownerId: ownerId || null });
-    return this.sanitize(created);
+    const dto = this.sanitize(created);
+    this.eventBus?.emit(APP_EVENTS.WORKSPACE_CREATED, {
+      workspaceId: dto.id,
+      name: dto.name,
+      ownerId: dto.ownerId,
+    });
+    return dto;
   }
 
   async deleteWorkspace(id, requestingUser) {
@@ -57,6 +69,11 @@ export class WorkspaceService {
     }
 
     if (requestingUser && !canDeleteWorkspace(found, requestingUser)) {
+      this.eventBus?.emit(APP_EVENTS.WORKSPACE_DELETE_FORBIDDEN, {
+        workspaceId: id,
+        userId: requestingUser.userId || requestingUser.sub || null,
+        reason: "IDOR_FORBIDDEN",
+      });
       const err = new Error("You do not own this workspace");
       err.statusCode = 403;
       err.errorCode = "IDOR_FORBIDDEN";
@@ -64,5 +81,9 @@ export class WorkspaceService {
     }
 
     await this.workspaceRepo.deleteById(id);
+    this.eventBus?.emit(APP_EVENTS.WORKSPACE_DELETED, {
+      workspaceId: id,
+      deletedBy: requestingUser?.userId || requestingUser?.sub || null,
+    });
   }
 }

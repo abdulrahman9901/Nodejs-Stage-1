@@ -18,7 +18,7 @@ export function createWorkspaceRouter(optionsOrRepo = {}) {
   const taskRepo = isRepo ? undefined : optionsOrRepo.taskRepo;
   const eventBus = isRepo ? undefined : optionsOrRepo.eventBus;
 
-  const service = new WorkspaceService(workspaceRepo);
+  const service = new WorkspaceService(workspaceRepo, eventBus);
   const controller = new WorkspaceController(service);
 
   const router = Router();

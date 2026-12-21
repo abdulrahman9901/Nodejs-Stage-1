@@ -53,8 +53,8 @@ function createUploadParser(multerInstance) {
  * - POST /      : In-memory Multer (RAM buffer)
  * - POST /disk  : Disk Multer (saves to /uploads & returns public /uploads/<filename> URL)
  */
-export function createUploadRouter(jwtSecret) {
-  const service = new UploadService();
+export function createUploadRouter(jwtSecret, eventBus = null) {
+  const service = new UploadService(eventBus);
   const controller = new UploadController(service);
 
   const router = Router();

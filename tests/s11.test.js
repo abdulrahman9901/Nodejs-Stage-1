@@ -303,3 +303,68 @@ test("S11: AppEventBus streams domain, stdin & shutdown events to NDJSON file an
     await fs.rm(tmpFile, { force: true });
   }
 });
+
+test("S11: AppEventBus captures every HTTP API call and domain action across Auth, Workspaces, Tasks & Uploads", async () => {
+  const eventBus = new AppEventBus({ maxAuditLogs: 100 });
+  const app = createApp({ eventBus });
+  const { baseUrl, close } = await startTestServer(app);
+
+  try {
+    // 1. Register + Login
+    const regRes = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "events@taskhub.dev",
+        name: "Event Tester",
+        password: "Password123!",
+        role: "MANAGER",
+      }),
+    });
+    assert.equal(regRes.status, 201);
+
+    const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "events@taskhub.dev",
+        password: "Password123!",
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { data: loginData } = await loginRes.json();
+    const token = loginData.accessToken;
+
+    // 2. Create Workspace
+    const wsRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ name: "Observability Hub" }),
+    });
+    assert.equal(wsRes.status, 201);
+
+    // 3. Trigger Upload Rejection (emits upload.rejected + http.error)
+    const upRes = await fetch(`${baseUrl}/api/v1/uploads`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ originalName: "evil.exe", mimetype: "application/x-msdownload", size: 100 }),
+    });
+    assert.equal(upRes.status, 415);
+
+    const recorded = eventBus.auditLog.map((e) => e.event);
+    assert.ok(recorded.includes(APP_EVENTS.HTTP_REQUEST_COMPLETED));
+    assert.ok(recorded.includes(APP_EVENTS.AUTH_REGISTERED));
+    assert.ok(recorded.includes(APP_EVENTS.AUTH_LOGGED_IN));
+    assert.ok(recorded.includes(APP_EVENTS.WORKSPACE_CREATED));
+    assert.ok(recorded.includes(APP_EVENTS.UPLOAD_REJECTED));
+    assert.ok(recorded.includes(APP_EVENTS.HTTP_ERROR));
+  } finally {
+    await close();
+  }
+});

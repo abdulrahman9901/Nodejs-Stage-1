@@ -50,6 +50,9 @@ if (isDirectRun) {
     }
   };
 
+  // Allow POST /api/v1/demo/shutdown (Postman demo) to trigger the exact same graceful shutdown flow
+  app.triggerShutdown = (signal) => handleSignal(signal);
+
   // Interactive process.stdin listener -> emits CONSOLE_INPUT to EventBus (written to logs/events.ndjson)
   process.stdin.setEncoding("utf-8");
   process.stdin.on("data", (chunk) => {

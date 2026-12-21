@@ -6,7 +6,7 @@ import { WorkspaceRepository } from "./modules/workspaces/workspace.repository.j
 import { createUploadRouter } from "./modules/uploads/upload.routes.js";
 import { createTaskRouter } from "./modules/tasks/task.routes.js";
 import { TaskRepository } from "./modules/tasks/task.repository.js";
-import { AppEventBus } from "./utils/event-bus.js";
+import { AppEventBus, APP_EVENTS } from "./utils/event-bus.js";
 
 const DEFAULT_WORKSPACES = [
   { id: "ws_1", name: "Manager A Workspace", ownerId: "user_A" },
@@ -31,10 +31,11 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
     : options.initialTasks || SEED_TASKS;
   const initialWorkspaces = options.initialWorkspaces || DEFAULT_WORKSPACES;
   const jwtSecret = options.jwtSecret || "taskhub_s11_jwt_secret";
-  const authService = options.authService || new AuthService(jwtSecret);
+  const eventBus = options.eventBus || new AppEventBus();
+  const authService =
+    options.authService || new AuthService(jwtSecret, undefined, undefined, undefined, eventBus);
   const taskRepo = options.taskRepo || new TaskRepository(initialTasks);
   const workspaceRepo = options.workspaceRepo || new WorkspaceRepository(initialWorkspaces);
-  const eventBus = options.eventBus || new AppEventBus();
 
   const app = express();
   app.eventBus = eventBus;
@@ -42,11 +43,29 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
   app.setShuttingDown = (value) => {
     app.locals.isShuttingDown = Boolean(value);
   };
+  app.triggerShutdown = options.onShutdown || null;
 
   app.use(express.json());
 
+  // Global HTTP API Event Observer: emits `http.request.completed` for every API call
+  app.use((req, res, next) => {
+    const start = process.hrtime.bigint();
+    res.on("finish", () => {
+      const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+      eventBus.emit(APP_EVENTS.HTTP_REQUEST_COMPLETED, {
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: res.statusCode,
+        durationMs: Number(durationMs.toFixed(2)),
+        userId: req.user?.userId || req.user?.sub || null,
+      });
+    });
+    return next();
+  });
+
   // S11: Liveness & Readiness Probes (used by Docker / Kubernetes / Load Balancers)
   app.get("/health", (_req, res) => {
+    eventBus.emit("health", {});    
     return res.status(200).json({
       success: true,
       status: "ok",
@@ -97,24 +116,65 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
       eventBus,
     })
   );
-  app.use("/api/v1/uploads", createUploadRouter(authService.jwtSecret));
+  app.use("/api/v1/uploads", createUploadRouter(authService.jwtSecret, eventBus));
   app.use(
     "/api/v1/tasks",
     createTaskRouter({ jwtSecret: authService.jwtSecret, taskRepo, eventBus, publicRead: true })
   );
 
-  app.use((err, _req, res, _next) => {
-    if (err?.code === "LIMIT_FILE_SIZE") {
-      return res.status(413).json({
-        success: false,
-        errorCode: "LIMIT_FILE_SIZE",
-        message: "File exceeds the 5MB maximum upload limit",
-      });
+  // S11 Live Demo Endpoints: simulate an in-flight slow request + trigger graceful shutdown from Postman
+  app.get("/api/v1/demo/slow", async (req, res) => {
+    const parsedDelay = Number.parseInt(req.query.delayMs, 10);
+    const delayMs = Number.isFinite(parsedDelay) && parsedDelay > 0 ? Math.min(30_000, parsedDelay) : 15_000;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return res.status(200).json({
+      success: true,
+      message: `In-flight request finished cleanly after ${delayMs}ms`,
+      data: { delayMs },
+    });
+  });
+
+  app.post("/api/v1/demo/shutdown", (_req, res) => {
+    app.setShuttingDown(true);
+    res.setHeader("Connection", "close");
+    res.status(202).json({
+      success: true,
+      status: "draining",
+      message:
+        "Graceful shutdown initiated. Active in-flight requests will finish; new /api requests will return 503.",
+    });
+
+    if (typeof app.triggerShutdown === "function") {
+      setImmediate(() => app.triggerShutdown("HTTP_DEMO"));
     }
-    return res.status(err.statusCode || 500).json({
+  });
+
+  app.get("/api/v1/slow", async (_req, res) => {
+    await new Promise((r) => setTimeout(r, 5000));
+    res.status(200).json({ success: true, message: "Finished before shutdown!" });
+  });
+
+  app.use((err, req, res, _next) => {
+    const statusCode = err?.code === "LIMIT_FILE_SIZE" ? 413 : err.statusCode || 500;
+    const errorCode =
+      err?.code === "LIMIT_FILE_SIZE" ? "LIMIT_FILE_SIZE" : err.errorCode || "INTERNAL_ERROR";
+    const message =
+      err?.code === "LIMIT_FILE_SIZE"
+        ? "File exceeds the 5MB maximum upload limit"
+        : err.message || "Internal Server Error";
+
+    eventBus.emit(APP_EVENTS.HTTP_ERROR, {
+      method: req.method,
+      path: req.originalUrl,
+      statusCode,
+      errorCode,
+      message,
+    });
+
+    return res.status(statusCode).json({
       success: false,
-      errorCode: err.errorCode || "INTERNAL_ERROR",
-      message: err.message || "Internal Server Error",
+      errorCode,
+      message,
     });
   });
 

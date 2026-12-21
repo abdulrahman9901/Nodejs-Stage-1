@@ -6,18 +6,21 @@ import {
   sanitizeUserDto,
 } from "./crypto-auth.js";
 import { UserRepository } from "./user.repository.js";
+import { APP_EVENTS } from "../../utils/event-bus.js";
 
 export class AuthService {
   constructor(
     jwtSecret = "taskhub_s09_jwt_secret",
     webhookSecret = "taskhub_s09_webhook_secret",
     refreshSecret = "taskhub_s09_refresh_secret",
-    userRepo = new UserRepository()
+    userRepo = new UserRepository(),
+    eventBus = null
   ) {
     this.jwtSecret = jwtSecret;
     this.webhookSecret = webhookSecret;
     this.refreshSecret = refreshSecret;
     this.userRepo = userRepo;
+    this.eventBus = eventBus;
   }
 
   async register({ email, name, password, role = "MEMBER" }) {
@@ -44,7 +47,13 @@ export class AuthService {
       passwordHash: await hashPassword(password),
     });
 
-    return sanitizeUserDto(user);
+    const dto = sanitizeUserDto(user);
+    this.eventBus?.emit(APP_EVENTS.AUTH_REGISTERED, {
+      userId: dto.id,
+      email: dto.email,
+      role: dto.role,
+    });
+    return dto;
   }
 
   async login({ email, password }) {
@@ -53,6 +62,7 @@ export class AuthService {
 
     // User Enumeration Defense: identical 401 status & message whether email is missing or password is wrong
     if (!user || !(await verifyPassword(password || "", user.passwordHash))) {
+      this.eventBus?.emit(APP_EVENTS.AUTH_LOGIN_FAILED, { email: cleanEmail });
       const err = new Error("Invalid email or password");
       err.statusCode = 401;
       err.errorCode = "INVALID_CREDENTIALS";
@@ -70,10 +80,17 @@ export class AuthService {
       7 * 24 * 3600
     );
 
+    const dto = sanitizeUserDto(user);
+    this.eventBus?.emit(APP_EVENTS.AUTH_LOGGED_IN, {
+      userId: dto.id,
+      email: dto.email,
+      role: dto.role,
+    });
+
     return {
       accessToken,
       refreshToken,
-      user: sanitizeUserDto(user),
+      user: dto,
     };
   }
 
@@ -109,15 +126,19 @@ export class AuthService {
       900
     );
 
+    const dto = sanitizeUserDto(user);
+    this.eventBus?.emit(APP_EVENTS.AUTH_REFRESHED, { userId: dto.id });
+
     return {
       accessToken,
-      user: sanitizeUserDto(user),
+      user: dto,
     };
   }
 
   logout(refreshToken) {
     if (refreshToken) {
       this.userRepo.revokeRefreshToken(refreshToken);
+      this.eventBus?.emit(APP_EVENTS.AUTH_LOGGED_OUT, { revoked: true });
     }
   }
 

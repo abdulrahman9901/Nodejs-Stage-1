@@ -3,8 +3,33 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const APP_EVENTS = Object.freeze({
+  // Global HTTP API events
+  HTTP_REQUEST_COMPLETED: "http.request.completed",
+  HTTP_ERROR: "http.error",
+
+  // Auth domain events
+  AUTH_REGISTERED: "auth.registered",
+  AUTH_LOGGED_IN: "auth.logged_in",
+  AUTH_LOGIN_FAILED: "auth.login_failed",
+  AUTH_REFRESHED: "auth.refreshed",
+  AUTH_LOGGED_OUT: "auth.logged_out",
+
+  // Workspace domain events
+  WORKSPACE_LISTED: "workspace.listed",
+  WORKSPACE_FETCHED: "workspace.fetched",
+  WORKSPACE_CREATED: "workspace.created",
+  WORKSPACE_DELETED: "workspace.deleted",
+  WORKSPACE_DELETE_FORBIDDEN: "workspace.delete_forbidden",
+
+  // Task domain events
   TASK_CREATED: "task.created",
   TASKS_QUERIED: "tasks.queried",
+
+  // Upload domain events
+  UPLOAD_COMPLETED: "upload.completed",
+  UPLOAD_REJECTED: "upload.rejected",
+
+  // Operator stdin & process lifecycle events
   CONSOLE_INPUT: "console.input",
   SHUTDOWN_STARTED: "lifecycle.shutdown.started",
   SHUTDOWN_COMPLETED: "lifecycle.shutdown.completed",

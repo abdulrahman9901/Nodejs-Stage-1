@@ -199,6 +199,62 @@
         "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
         "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/tasks?status=TODO&page=1&limit=5&sortBy=priority&order=asc"
       }
+    },
+    {
+      "name": "9. [Shutdown Demo Step 1] Slow In-Flight Request (15s)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('In-flight request finishes cleanly with 200 even after shutdown starts', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/demo/slow?delayMs=15000"
+      }
+    },
+    {
+      "name": "10. [Shutdown Demo Step 2] Trigger Graceful Shutdown (202 Draining)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 202 Accepted', () => pm.response.to.have.status(202));",
+              "pm.test('Status is draining', () => pm.expect(pm.response.json().status).to.eql('draining'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/demo/shutdown"
+      }
+    },
+    {
+      "name": "11. [Shutdown Demo Step 3] Check Readiness During Drain (Expect 503)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Readiness returns 503 while draining', () => pm.response.to.have.status(503));",
+              "pm.test('Status is draining', () => pm.expect(pm.response.json().status).to.eql('draining'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/ready"
+      }
     }
   ]
 }
