@@ -25,7 +25,7 @@ export class WorkspaceController {
     try {
       const data = await this.workspaceService.createWorkspace({
         name: req.body?.name,
-        ownerId: req.body?.ownerId,
+        ownerId: req.user?.id || req.body?.ownerId,
       });
       return res.status(201).json({ success: true, message: "Workspace created", data });
     } catch (err) {
@@ -35,7 +35,7 @@ export class WorkspaceController {
 
   remove = async (req, res, next) => {
     try {
-      await this.workspaceService.deleteWorkspace(req.params.id);
+      await this.workspaceService.deleteWorkspace(req.params.id, req.user);
       return res.status(204).end();
     } catch (err) {
       return next(err);

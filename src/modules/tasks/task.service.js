@@ -1,3 +1,5 @@
+import { runPaginatedQuery } from "./query-engine.js";
+
 export class TaskService {
   constructor(taskRepo) {
     this.taskRepo = taskRepo;
@@ -7,7 +9,15 @@ export class TaskService {
     return this.taskRepo.findByWorkspace(workspaceId);
   }
 
-  async createTask({ title, workspaceId, status }) {
+  async listPaginatedTasks(queryParams = {}) {
+    return runPaginatedQuery(
+      (args) => this.taskRepo.findPaginated(args),
+      (args) => this.taskRepo.count(args),
+      queryParams
+    );
+  }
+
+  async createTask({ title, workspaceId, status, priority }) {
     const cleanTitle = title?.trim() || "";
     if (!cleanTitle) {
       const err = new Error("Task title is required");
@@ -20,6 +30,7 @@ export class TaskService {
       title: cleanTitle,
       workspaceId,
       status: status || "TODO",
+      priority: priority ?? 3,
     });
   }
 }

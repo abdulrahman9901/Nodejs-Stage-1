@@ -1,0 +1,146 @@
+{
+  "info": {
+    "name": "TaskHub — Session 11: Pagination Engine, Filtering & Graceful Shutdown",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "accessToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Liveness Probe (GET /health)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Health returns 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "2. Readiness Probe (GET /ready)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Readiness returns 200 when healthy', () => pm.response.to.have.status(200));",
+              "pm.test('Status is ready', () => pm.expect(pm.response.json().status).to.eql('ready'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/ready"
+      }
+    },
+    {
+      "name": "3. Paginated & Sorted Tasks (page=2, limit=5, priority asc)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Returns 5 items', () => pm.expect(json.data.length).to.eql(5));",
+              "pm.test('Meta envelope has pagination fields', () => {",
+              "  pm.expect(json.meta.page).to.eql(2);",
+              "  pm.expect(json.meta.totalDocs).to.eql(25);",
+              "  pm.expect(json.meta.hasNextPage).to.eql(true);",
+              "  pm.expect(json.meta.hasPrevPage).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/tasks?page=2&limit=5&sortBy=priority&order=asc"
+      }
+    },
+    {
+      "name": "4. Dynamic Filtering & Search (status=TODO, minPriority=3, search=Task)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('All items match status=TODO and priority>=3', () => {",
+              "  json.data.forEach(t => {",
+              "    pm.expect(t.status).to.eql('TODO');",
+              "    pm.expect(t.priority).to.be.at.least(3);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/tasks?status=TODO&minPriority=3&search=Task"
+      }
+    },
+    {
+      "name": "5. OOM Limit Cap & Sort Injection Defense (?limit=999999&sortBy=passwordHash)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 200 safely', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Limit capped at 100', () => pm.expect(json.meta.limit).to.eql(100));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/tasks?limit=999999&sortBy=passwordHash&order=desc"
+      }
+    },
+    {
+      "name": "6. S10 Continuity — Login (Capture Bearer Token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login returns 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "if (json?.data?.accessToken) { pm.collectionVariables.set('accessToken', json.data.accessToken); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"manager@taskhub.dev\",\n  \"password\": \"ManagerPass123!\"\n}"
+        }
+      }
+    }
+  ]
+}

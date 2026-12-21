@@ -1,3 +1,5 @@
+import { canDeleteWorkspace } from "../../middlewares/security-guards.js";
+
 export class WorkspaceService {
   constructor(workspaceRepo) {
     this.workspaceRepo = workspaceRepo; // Constructor Dependency Injection
@@ -45,13 +47,22 @@ export class WorkspaceService {
     return this.sanitize(created);
   }
 
-  async deleteWorkspace(id) {
-    const deleted = await this.workspaceRepo.deleteById(id);
-    if (!deleted) {
+  async deleteWorkspace(id, requestingUser) {
+    const found = await this.workspaceRepo.findById(id);
+    if (!found) {
       const err = new Error(`Workspace "${id}" not found`);
       err.statusCode = 404;
       err.errorCode = "NOT_FOUND";
       throw err;
     }
+
+    if (requestingUser && !canDeleteWorkspace(found, requestingUser)) {
+      const err = new Error("You do not own this workspace");
+      err.statusCode = 403;
+      err.errorCode = "IDOR_FORBIDDEN";
+      throw err;
+    }
+
+    await this.workspaceRepo.deleteById(id);
   }
 }
