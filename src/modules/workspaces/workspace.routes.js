@@ -15,6 +15,8 @@ export function createWorkspaceRouter(optionsOrRepo = {}) {
     ? optionsOrRepo
     : optionsOrRepo.workspaceRepo || new WorkspaceRepository();
   const jwtSecret = isRepo ? undefined : optionsOrRepo.jwtSecret;
+  const taskRepo = isRepo ? undefined : optionsOrRepo.taskRepo;
+  const eventBus = isRepo ? undefined : optionsOrRepo.eventBus;
 
   const service = new WorkspaceService(workspaceRepo);
   const controller = new WorkspaceController(service);
@@ -31,7 +33,7 @@ export function createWorkspaceRouter(optionsOrRepo = {}) {
   );
 
   // Nested Tasks resource (/api/v1/workspaces/:workspaceId/tasks)
-  router.use("/:workspaceId/tasks", createTaskRouter(jwtSecret));
+  router.use("/:workspaceId/tasks", createTaskRouter({ jwtSecret, taskRepo, eventBus }));
 
   return router;
 }

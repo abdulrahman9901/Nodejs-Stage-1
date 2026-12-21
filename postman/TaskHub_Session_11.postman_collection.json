@@ -5,7 +5,8 @@
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:3000" },
-    { "key": "accessToken", "value": "" }
+    { "key": "accessToken", "value": "" },
+    { "key": "workspaceId", "value": "65f1a2b3c4d5e6f7a8b9c0d1" }
   ],
   "item": [
     {
@@ -140,6 +141,63 @@
           "mode": "raw",
           "raw": "{\n  \"email\": \"manager@taskhub.dev\",\n  \"password\": \"ManagerPass123!\"\n}"
         }
+      }
+    },
+    {
+      "name": "7. Create Workspace Task (req.params.workspaceId + req.body)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 201 Created', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Task belongs to workspaceId param', () => pm.expect(json.data.workspaceId).to.eql(pm.collectionVariables.get('workspaceId')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Audit graceful shutdown logs\",\n  \"priority\": 5,\n  \"status\": \"TODO\"\n}"
+        }
+      }
+    },
+    {
+      "name": "8. List Workspace Tasks (BOTH req.params + req.query Together)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 200 OK', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "const wsId = pm.collectionVariables.get('workspaceId');",
+              "pm.test('All tasks match req.params.workspaceId and req.query.status=TODO', () => {",
+              "  pm.expect(json.data.length).to.be.above(0);",
+              "  json.data.forEach(t => {",
+              "    pm.expect(t.workspaceId).to.eql(wsId);",
+              "    pm.expect(t.status).to.eql('TODO');",
+              "  });",
+              "});",
+              "pm.test('Meta pagination envelope present', () => pm.expect(json.meta.limit).to.eql(5));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/tasks?status=TODO&page=1&limit=5&sortBy=priority&order=asc"
       }
     }
   ]

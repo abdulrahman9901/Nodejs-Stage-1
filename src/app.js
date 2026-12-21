@@ -4,8 +4,9 @@ import { createAuthRouter, createWebhookRouter } from "./modules/auth/auth.route
 import { createWorkspaceRouter } from "./modules/workspaces/workspace.routes.js";
 import { WorkspaceRepository } from "./modules/workspaces/workspace.repository.js";
 import { createUploadRouter } from "./modules/uploads/upload.routes.js";
-import { createTaskQueryRouter } from "./modules/tasks/task.routes.js";
+import { createTaskRouter } from "./modules/tasks/task.routes.js";
 import { TaskRepository } from "./modules/tasks/task.repository.js";
+import { AppEventBus } from "./utils/event-bus.js";
 
 const DEFAULT_WORKSPACES = [
   { id: "ws_1", name: "Manager A Workspace", ownerId: "user_A" },
@@ -14,6 +15,7 @@ const DEFAULT_WORKSPACES = [
 
 const SEED_TASKS = Array.from({ length: 25 }, (_, i) => ({
   id: `task_${i + 1}`,
+  workspaceId: i % 2 === 0 ? "65f1a2b3c4d5e6f7a8b9c0d1" : "65f1a2b3c4d5e6f7a8b9c0d2",
   title: `Task #${String(i + 1).padStart(2, "0")}`,
   priority: (i % 5) + 1,
   status: i % 3 === 0 ? "TODO" : i % 3 === 1 ? "IN_PROGRESS" : "DONE",
@@ -32,8 +34,10 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
   const authService = options.authService || new AuthService(jwtSecret);
   const taskRepo = options.taskRepo || new TaskRepository(initialTasks);
   const workspaceRepo = options.workspaceRepo || new WorkspaceRepository(initialWorkspaces);
+  const eventBus = options.eventBus || new AppEventBus();
 
   const app = express();
+  app.eventBus = eventBus;
   app.locals.isShuttingDown = false;
   app.setShuttingDown = (value) => {
     app.locals.isShuttingDown = Boolean(value);
@@ -89,10 +93,15 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
     createWorkspaceRouter({
       jwtSecret: authService.jwtSecret,
       workspaceRepo,
+      taskRepo,
+      eventBus,
     })
   );
   app.use("/api/v1/uploads", createUploadRouter(authService.jwtSecret));
-  app.use("/api/v1/tasks", createTaskQueryRouter(taskRepo));
+  app.use(
+    "/api/v1/tasks",
+    createTaskRouter({ jwtSecret: authService.jwtSecret, taskRepo, eventBus, publicRead: true })
+  );
 
   app.use((err, _req, res, _next) => {
     if (err?.code === "LIMIT_FILE_SIZE") {

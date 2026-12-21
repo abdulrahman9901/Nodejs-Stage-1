@@ -7,6 +7,7 @@ export class TaskRepository {
 
   _applyFilters(filters = {}) {
     return this.items.filter((task) => {
+      if (filters.workspaceId && task.workspaceId !== filters.workspaceId) return false;
       if (filters.status && task.status !== filters.status) return false;
       if (filters.priority !== undefined && task.priority !== filters.priority) return false;
       if (filters.minPriority !== undefined && task.priority < filters.minPriority) return false;

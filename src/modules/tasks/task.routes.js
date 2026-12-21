@@ -6,20 +6,31 @@ import { authenticate, authorizeRoles } from "../../middlewares/auth-guards.js";
 import { validate, createTaskSchema, taskQuerySchema } from "../../middlewares/validate.js";
 
 /**
- * Composition root for nested Workspace Tasks (/api/v1/workspaces/:workspaceId/tasks):
- * authenticate (401) -> authorizeRoles (403) -> validate (422) -> Controller -> Service -> Repository
+ * Single composition root for the Tasks module:
+ * - Mounted at `/api/v1/workspaces/:workspaceId/tasks` (authenticated, scoped by workspaceId)
+ * - Mounted at `/api/v1/tasks` (paginated query engine with optional `publicRead: true`)
+ *
+ * Route -> [Auth] -> [RBAC] -> [Validate] -> Controller -> Service -> QueryEngine -> Repository
  */
-export function createTaskRouter(jwtSecret, taskRepo = new TaskRepository()) {
-  const service = new TaskService(taskRepo);
+export function createTaskRouter(optionsOrJwtSecret = {}, maybeTaskRepo) {
+  const isString = typeof optionsOrJwtSecret === "string";
+  const jwtSecret = isString ? optionsOrJwtSecret : optionsOrJwtSecret.jwtSecret;
+  const taskRepo = isString
+    ? maybeTaskRepo || new TaskRepository()
+    : optionsOrJwtSecret.taskRepo || new TaskRepository();
+  const publicRead = isString ? false : Boolean(optionsOrJwtSecret.publicRead);
+  const eventBus = isString ? null : optionsOrJwtSecret.eventBus || null;
+
+  const service = new TaskService(taskRepo, eventBus);
   const controller = new TaskController(service);
 
   const router = Router({ mergeParams: true });
-  router.get(
-    "/",
-    authenticate(jwtSecret),
-    validate(taskQuerySchema),
-    controller.list
-  );
+
+  const readMiddlewares = publicRead
+    ? []
+    : [authenticate(jwtSecret), validate(taskQuerySchema)];
+
+  router.get("/", ...readMiddlewares, controller.list);
   router.post(
     "/",
     authenticate(jwtSecret),
@@ -27,20 +38,6 @@ export function createTaskRouter(jwtSecret, taskRepo = new TaskRepository()) {
     validate(createTaskSchema),
     controller.create
   );
-
-  return router;
-}
-
-/**
- * Composition root for the Paginated Task Query Engine (/api/v1/tasks):
- * Controller -> Service -> QueryEngine (Promise.all) -> Repository
- */
-export function createTaskQueryRouter(taskRepo = new TaskRepository()) {
-  const service = new TaskService(taskRepo);
-  const controller = new TaskController(service);
-
-  const router = Router();
-  router.get("/", controller.listPaginated);
 
   return router;
 }

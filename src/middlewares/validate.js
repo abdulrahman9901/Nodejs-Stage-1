@@ -31,7 +31,14 @@ export const taskQuerySchema = z.object({
   }),
   query: z.object({
     page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(50).default(10),
+    limit: z.coerce.number().int().min(1).max(100).default(10),
+    status: z.string().optional(),
+    priority: z.coerce.number().int().min(1).max(5).optional(),
+    minPriority: z.coerce.number().int().min(1).max(5).optional(),
+    maxPriority: z.coerce.number().int().min(1).max(5).optional(),
+    search: z.string().max(100).optional(),
+    sortBy: z.string().optional(),
+    order: z.enum(["asc", "desc"]).optional(),
   }),
 });
 

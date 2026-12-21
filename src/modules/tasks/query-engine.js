@@ -43,6 +43,7 @@ export function parsePaginationParams({
  * - Trims and bounds `search` length to prevent oversized substring scans.
  */
 export function parseTaskFilters({
+  workspaceId,
   status,
   priority,
   minPriority,
@@ -50,6 +51,10 @@ export function parseTaskFilters({
   search,
 } = {}) {
   const filters = {};
+
+  if (typeof workspaceId === "string" && workspaceId.trim()) {
+    filters.workspaceId = workspaceId.trim();
+  }
 
   if (typeof status === "string" && ALLOWED_STATUSES.has(status.toUpperCase())) {
     filters.status = status.toUpperCase();

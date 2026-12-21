@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   parsePaginationParams,
   parseTaskFilters,
   runPaginatedQuery,
 } from "../src/modules/tasks/query-engine.js";
 import { createGracefulShutdown } from "../src/utils/graceful-shutdown.js";
+import { AppEventBus, APP_EVENTS } from "../src/utils/event-bus.js";
 import { createApp } from "../src/app.js";
 
 async function startTestServer(app) {
@@ -223,5 +227,79 @@ test("S11: S10 Clean Architecture modules (uploads & workspaces) remain wired an
     assert.equal(wsDeleteRes.status, 401);
   } finally {
     await close();
+  }
+});
+
+test("S11: AppEventBus emits domain & lifecycle events, handles errors safely, and disposes listeners", async () => {
+  const eventBus = new AppEventBus({ maxAuditLogs: 5 });
+  const app = createApp({ eventBus });
+  const received = [];
+
+  const unsubscribe = eventBus.subscribeScoped(APP_EVENTS.TASKS_QUERIED, (payload) => {
+    received.push(payload);
+  });
+
+  // Safe "error" listener prevents Node.js crash on emitted errors
+  eventBus.emit("error", new Error("Simulated non-fatal listener error"));
+  assert.equal(eventBus.errors.length, 1);
+
+  const { baseUrl, close } = await startTestServer(app);
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/tasks?page=1&limit=5&status=TODO`);
+    assert.equal(res.status, 200);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].page, 1);
+    assert.equal(received[0].filters.status, "TODO");
+
+    unsubscribe();
+    await fetch(`${baseUrl}/api/v1/tasks?page=2&limit=5`);
+    assert.equal(received.length, 1, "Unsubscribed scoped listener must not fire again");
+  } finally {
+    await close();
+  }
+
+  // Verify graceful shutdown emits lifecycle events and disposes listeners
+  const shutdown = createGracefulShutdown({
+    server: { close(cb) { cb(); } },
+    prisma: null,
+    eventBus,
+  });
+  await shutdown("SIGTERM");
+
+  const eventNames = eventBus.auditLog.map((e) => e.event);
+  assert.ok(eventNames.includes(APP_EVENTS.TASKS_QUERIED));
+  assert.ok(eventNames.includes(APP_EVENTS.SHUTDOWN_STARTED));
+  assert.ok(eventNames.includes(APP_EVENTS.SHUTDOWN_COMPLETED));
+  assert.equal(eventBus.listenerCount(APP_EVENTS.TASKS_QUERIED), 0, "dispose() must remove listeners");
+});
+
+test("S11: AppEventBus streams domain, stdin & shutdown events to NDJSON file and flushes on dispose", async () => {
+  const tmpFile = path.join(os.tmpdir(), `taskhub-s11-events-${Date.now()}.ndjson`);
+  const eventBus = new AppEventBus({ logFilePath: tmpFile });
+
+  try {
+    eventBus.emit(APP_EVENTS.CONSOLE_INPUT, { message: "operator check" });
+    eventBus.emit(APP_EVENTS.TASK_CREATED, { taskId: "task_99", title: "Ship S11" });
+
+    const shutdown = createGracefulShutdown({
+      server: { close(cb) { cb(); } },
+      prisma: null,
+      eventBus,
+    });
+    await shutdown("SIGINT");
+
+    const raw = await fs.readFile(tmpFile, "utf-8");
+    const lines = raw.trim().split("\n").map((line) => JSON.parse(line));
+    const events = lines.map((l) => l.event);
+
+    assert.deepEqual(events, [
+      APP_EVENTS.CONSOLE_INPUT,
+      APP_EVENTS.TASK_CREATED,
+      APP_EVENTS.SHUTDOWN_STARTED,
+      APP_EVENTS.SHUTDOWN_COMPLETED,
+    ]);
+    assert.equal(lines[0].payload.message, "operator check");
+  } finally {
+    await fs.rm(tmpFile, { force: true });
   }
 });

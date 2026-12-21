@@ -5,21 +5,10 @@ export class TaskController {
 
   list = async (req, res, next) => {
     try {
-      const workspaceId = req.params?.workspaceId;
-      const data = await this.taskService.listTasks(workspaceId);
-      return res.status(200).json({
-        success: true,
-        message: "Tasks fetched",
-        data,
+      const result = await this.taskService.listTasks({
+        ...req.query,
+        ...(req.params?.workspaceId && { workspaceId: req.params.workspaceId }),
       });
-    } catch (err) {
-      return next(err);
-    }
-  };
-
-  listPaginated = async (req, res, next) => {
-    try {
-      const result = await this.taskService.listPaginatedTasks(req.query);
       return res.status(200).json({
         success: true,
         message: "Tasks fetched",
