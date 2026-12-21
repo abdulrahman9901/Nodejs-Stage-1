@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 
 export const APP_EVENTS = Object.freeze({
   // Global HTTP API events
@@ -31,6 +33,7 @@ export const APP_EVENTS = Object.freeze({
 
   // Operator stdin & process lifecycle events
   CONSOLE_INPUT: "console.input",
+  LOGS_ARCHIVED: "logs.archived",
   SHUTDOWN_STARTED: "lifecycle.shutdown.started",
   SHUTDOWN_COMPLETED: "lifecycle.shutdown.completed",
   SHUTDOWN_FORCED: "lifecycle.shutdown.forced",
@@ -100,6 +103,31 @@ export class AppEventBus extends EventEmitter {
     return () => {
       this.off(eventName, handler);
     };
+  }
+
+  /**
+   * Compress the NDJSON log file into a `.gz` archive using `stream.pipeline()`:
+   * Readable (createReadStream) -> Transform (createGzip) -> Writable (createWriteStream).
+   * Constant ~64KB RAM, automatic backpressure, and guaranteed cleanup on error.
+   */
+  async archiveLogs(targetPath = null) {
+    if (!this.logFilePath) {
+      const err = new Error("File-system logging is not enabled on this AppEventBus");
+      err.statusCode = 400;
+      err.errorCode = "LOG_FILE_NOT_CONFIGURED";
+      throw err;
+    }
+
+    const archivePath = targetPath || `${this.logFilePath}.gz`;
+    await pipeline(
+      fs.createReadStream(this.logFilePath),
+      createGzip(),
+      fs.createWriteStream(archivePath)
+    );
+
+    const info = { source: this.logFilePath, archivePath };
+    this.emit(APP_EVENTS.LOGS_ARCHIVED, info);
+    return info;
   }
 
   /**

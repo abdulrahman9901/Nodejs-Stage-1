@@ -20,7 +20,9 @@ if (isDirectRun) {
       `[BOOT] ${serverConfig.appName} (Express) listening on http://${serverConfig.host}:${serverConfig.port}`
     );
     console.log(`[LOGS] Streaming EventEmitter audit logs to ${logFilePath}`);
-    console.log(`[STDIN] Type any note + Enter to log it to disk, or type "shutdown" to drain.`);
+    console.log(
+      `[STDIN] Type a note + Enter to log it, "archive" to Gzip logs via pipeline(), or "shutdown" to drain.`
+    );
   });
 
   // Wire Graceful Shutdown: flip `/ready` to 503 -> emit lifecycle events -> drain HTTP -> disconnect DB -> flush log stream
@@ -55,14 +57,17 @@ if (isDirectRun) {
 
   // Interactive process.stdin listener -> emits CONSOLE_INPUT to EventBus (written to logs/events.ndjson)
   process.stdin.setEncoding("utf-8");
-  process.stdin.on("data", (chunk) => {
+  process.stdin.on("data", async (chunk) => {
     const message = chunk.trim();
     if (!message) return;
 
     eventBus.emit(APP_EVENTS.CONSOLE_INPUT, { message });
     console.log(`[STDIN -> LOG] Recorded: "${message}"`);
 
-    if (message.toLowerCase() === "shutdown") {
+    if (message.toLowerCase() === "archive") {
+      const { archivePath } = await eventBus.archiveLogs();
+      console.log(`[PIPELINE] Compressed audit logs -> ${archivePath}`);
+    } else if (message.toLowerCase() === "shutdown") {
       handleSignal("STDIN");
     }
   });

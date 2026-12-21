@@ -134,6 +134,19 @@ export function createApp(initialTasksOrOptions = SEED_TASKS) {
     });
   });
 
+  app.post("/api/v1/demo/archive-logs", async (_req, res, next) => {
+    try {
+      const data = await eventBus.archiveLogs();
+      return res.status(200).json({
+        success: true,
+        message: "Audit logs compressed via stream.pipeline() + Gzip",
+        data,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   app.post("/api/v1/demo/shutdown", (_req, res) => {
     app.setShuttingDown(true);
     res.setHeader("Connection", "close");

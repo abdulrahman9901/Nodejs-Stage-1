@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import {
   parsePaginationParams,
   parseTaskFilters,
@@ -366,5 +367,31 @@ test("S11: AppEventBus captures every HTTP API call and domain action across Aut
     assert.ok(recorded.includes(APP_EVENTS.HTTP_ERROR));
   } finally {
     await close();
+  }
+});
+
+test("S11: AppEventBus.archiveLogs() compresses NDJSON logs via stream.pipeline() + Gzip", async () => {
+  const tmpFile = path.join(os.tmpdir(), `taskhub-s11-pipe-${Date.now()}.ndjson`);
+  const gzFile = `${tmpFile}.gz`;
+  const eventBus = new AppEventBus({ logFilePath: tmpFile });
+
+  try {
+    eventBus.emit(APP_EVENTS.CONSOLE_INPUT, { message: "compress me with pipeline" });
+    // Wait briefly so the append stream flushes the line before reading
+    await new Promise((r) => setTimeout(r, 30));
+
+    const info = await eventBus.archiveLogs(gzFile);
+    assert.equal(info.archivePath, gzFile);
+
+    const compressed = await fs.readFile(gzFile);
+    const decompressed = gunzipSync(compressed).toString("utf-8").trim();
+    const parsed = JSON.parse(decompressed.split("\n")[0]);
+    assert.equal(parsed.event, APP_EVENTS.CONSOLE_INPUT);
+    assert.equal(parsed.payload.message, "compress me with pipeline");
+    assert.ok(eventBus.auditLog.some((e) => e.event === APP_EVENTS.LOGS_ARCHIVED));
+  } finally {
+    await eventBus.dispose();
+    await fs.rm(tmpFile, { force: true });
+    await fs.rm(gzFile, { force: true });
   }
 });
