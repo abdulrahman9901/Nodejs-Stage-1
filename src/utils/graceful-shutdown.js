@@ -1,34 +1,60 @@
 /**
  * Production SIGTERM / SIGINT graceful shutdown orchestrator (Factory + Closure pattern):
- * - In production (`src/server.js`), receives the real `http.Server` and `prisma` client.
- * - In unit tests (`tests/s11.test.js`), receives lightweight mocks to verify shutdown order.
+ * - In production (`src/server.js`), receives the real `http.Server`, `prisma` client,
+ *   and readiness callback so Kubernetes/load balancers immediately stop routing traffic.
+ * - In unit tests (`tests/s11.test.js`), receives lightweight mocks to verify order,
+ *   idempotency, readiness transition, and force-timeout fallback.
  */
-export function createGracefulShutdown({ server, prisma }) {
-  // 1. Private closure lock: tracks whether shutdown has already started
+export function createGracefulShutdown({
+  server,
+  prisma,
+  timeoutMs = 10_000,
+  onStateChange,
+  onForceExit,
+}) {
   let isShuttingDown = false;
 
-  // 2. Returns the async handler attached to `process.on("SIGTERM")` & `process.on("SIGINT")`
   return async function shutdown(signal = "SIGTERM") {
-    // 3. Guard against duplicate signals (e.g., Ctrl+C pressed twice or repeated SIGTERM):
-    //    Exit early so we don't crash trying to close the server or DB twice.
+    // 1. Guard against duplicate signals (e.g., Ctrl+C pressed twice or repeated SIGTERM)
     if (isShuttingDown) {
-      return { executed: false, signal };
+      return { executed: false, signal, forced: false };
     }
     isShuttingDown = true;
 
-    // 4. FIRST: Close the HTTP server ("lock the front door") and wait for active
-    //    in-flight requests to finish sending their responses.
-    //    `server.close(cb)` uses a callback, so we wrap it in a Promise to `await` it.
-    await new Promise((resolve, reject) => {
-      server.close((err) => (err ? reject(err) : resolve()));
-    });
-
-    // 5. SECOND: Only after every HTTP request is done, close the database pool.
-    //    (Closing the DB before HTTP finishes would crash in-flight requests mid-query!)
-    if (prisma && typeof prisma.$disconnect === "function") {
-      await prisma.$disconnect();
+    // 2. Flip readiness probe to "draining" (503) so orchestrators stop sending new requests
+    if (typeof onStateChange === "function") {
+      onStateChange("draining");
     }
 
-    return { executed: true, signal };
+    // 3. Safety deadline: if a hung keep-alive socket blocks `server.close()`, force exit.
+    //    Cleared in `finally` below so it never leaks on normal shutdown.
+    let timer;
+    const timeoutPromise = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        if (typeof onForceExit === "function") {
+          onForceExit(signal);
+        }
+        resolve({ executed: true, signal, forced: true });
+      }, timeoutMs);
+    });
+
+    // 4. Graceful drain sequence: HTTP server FIRST, database pool SECOND
+    const drainPromise = (async () => {
+      await new Promise((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+
+      if (prisma && typeof prisma.$disconnect === "function") {
+        await prisma.$disconnect();
+      }
+
+      return { executed: true, signal, forced: false };
+    })();
+
+    try {
+      return await Promise.race([drainPromise, timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }

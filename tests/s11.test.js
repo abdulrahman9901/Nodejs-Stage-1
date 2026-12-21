@@ -1,62 +1,157 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePaginationParams, runPaginatedQuery } from "../src/modules/tasks/query-engine.js";
+import {
+  parsePaginationParams,
+  parseTaskFilters,
+  runPaginatedQuery,
+} from "../src/modules/tasks/query-engine.js";
 import { createGracefulShutdown } from "../src/utils/graceful-shutdown.js";
 import { createApp } from "../src/app.js";
 
+async function startTestServer(app) {
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const { port } = server.address();
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
 test("S11: parsePaginationParams computes skip/take, caps limit at 100, and whitelists sortBy", () => {
-  const p = parsePaginationParams({ page: "3", limit: "500", sortBy: "passwordHash", order: "asc" });
+  const p = parsePaginationParams({
+    page: "3",
+    limit: "500",
+    sortBy: "passwordHash",
+    order: "asc",
+  });
   assert.equal(p.page, 3);
   assert.equal(p.limit, 100);
   assert.equal(p.skip, 200);
+  assert.equal(p.take, 100);
   assert.equal(p.sortBy, "createdAt");
   assert.equal(p.order, "asc");
+
+  const fallback = parsePaginationParams({ page: "-5", limit: "0", order: "INVALID" });
+  assert.equal(fallback.page, 1);
+  assert.equal(fallback.limit, 10);
+  assert.equal(fallback.order, "desc");
 });
 
-test("S11: runPaginatedQuery computes meta envelope accurately", async () => {
+test("S11: parseTaskFilters whitelists status, parses numeric priorities, and trims search", () => {
+  const filters = parseTaskFilters({
+    status: "todo",
+    minPriority: "3",
+    maxPriority: "5",
+    search: "  Task #05  ",
+  });
+  assert.deepEqual(filters, {
+    status: "TODO",
+    minPriority: 3,
+    maxPriority: 5,
+    search: "Task #05",
+  });
+
+  const ignored = parseTaskFilters({
+    status: "DROP_TABLE",
+    priority: "not-a-number",
+    search: "   ",
+  });
+  assert.deepEqual(ignored, {});
+});
+
+test("S11: runPaginatedQuery runs findMany and count in parallel and computes meta accurately", async () => {
+  const calls = [];
   const res = await runPaginatedQuery(
-    async () => [{ id: "1" }, { id: "2" }],
-    async () => 25,
-    { page: 2, limit: 10 }
+    async (args) => {
+      calls.push(`find:${args.page}:${args.filters.status || "ALL"}`);
+      return [{ id: "1" }, { id: "2" }];
+    },
+    async (args) => {
+      calls.push(`count:${args.filters.status || "ALL"}`);
+      return 25;
+    },
+    { page: 2, limit: 10, status: "DONE" }
   );
-  assert.equal(res.meta.totalDocs, 25);
-  assert.equal(res.meta.totalPages, 3);
-  assert.equal(res.meta.hasNextPage, true);
-  assert.equal(res.meta.hasPrevPage, true);
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(res.filters, { status: "DONE" });
+  assert.deepEqual(res.meta, {
+    page: 2,
+    limit: 10,
+    totalDocs: 25,
+    totalPages: 3,
+    hasNextPage: true,
+    hasPrevPage: true,
+  });
+
+  const empty = await runPaginatedQuery(
+    async () => [],
+    async () => 0,
+    { page: 1, limit: 10 }
+  );
+  assert.equal(empty.meta.totalPages, 1);
+  assert.equal(empty.meta.hasNextPage, false);
+  assert.equal(empty.meta.hasPrevPage, false);
 });
 
-test("S11: createGracefulShutdown drains HTTP server before disconnecting Prisma and is idempotent", async () => {
+test("S11: createGracefulShutdown flips readiness, drains HTTP before DB, and is idempotent", async () => {
   const events = [];
   const fakeServer = {
     close(cb) {
-      events.push("1-http-closed");
+      events.push("2-http-closed");
       cb();
     },
   };
   const fakePrisma = {
     async $disconnect() {
-      events.push("2-db-disconnected");
+      events.push("3-db-disconnected");
     },
   };
 
-  const shutdown = createGracefulShutdown({ server: fakeServer, prisma: fakePrisma });
+  const shutdown = createGracefulShutdown({
+    server: fakeServer,
+    prisma: fakePrisma,
+    onStateChange: (state) => events.push(`1-state-${state}`),
+  });
+
   const first = await shutdown("SIGTERM");
   const second = await shutdown("SIGINT");
 
-  assert.equal(first.executed, true);
-  assert.equal(second.executed, false, "Duplicate shutdown signal must be ignored");
-  assert.deepEqual(events, ["1-http-closed", "2-db-disconnected"]);
+  assert.deepEqual(first, { executed: true, signal: "SIGTERM", forced: false });
+  assert.deepEqual(second, { executed: false, signal: "SIGINT", forced: false });
+  assert.deepEqual(events, ["1-state-draining", "2-http-closed", "3-db-disconnected"]);
 });
 
-test("S11: Express GET /api/v1/tasks serves paginated items with meta envelope", async () => {
-  const app = createApp();
-  const server = await new Promise((resolve) => {
-    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+test("S11: createGracefulShutdown triggers force-exit fallback if HTTP drain hangs", async () => {
+  let forcedSignal = null;
+  const hungServer = {
+    close() {
+      // Never invokes callback (simulates hung keep-alive socket)
+    },
+  };
+
+  const shutdown = createGracefulShutdown({
+    server: hungServer,
+    prisma: null,
+    timeoutMs: 30,
+    onForceExit: (signal) => {
+      forcedSignal = signal;
+    },
   });
-  const { port } = server.address();
-  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const result = await shutdown("SIGTERM");
+  assert.deepEqual(result, { executed: true, signal: "SIGTERM", forced: true });
+  assert.equal(forcedSignal, "SIGTERM");
+});
+
+test("S11: GET /api/v1/tasks serves paginated, sorted, and filtered tasks via Clean Architecture", async () => {
+  const { baseUrl, close } = await startTestServer(createApp());
 
   try {
+    // 1. Pagination + sort
     const res = await fetch(`${baseUrl}/api/v1/tasks?page=2&limit=5&sortBy=priority&order=asc`);
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -70,7 +165,63 @@ test("S11: Express GET /api/v1/tasks serves paginated items with meta envelope",
       hasNextPage: true,
       hasPrevPage: true,
     });
+
+    // 2. Dynamic filtering + search
+    const filteredRes = await fetch(
+      `${baseUrl}/api/v1/tasks?status=TODO&minPriority=4&search=Task`
+    );
+    assert.equal(filteredRes.status, 200);
+    const filteredBody = await filteredRes.json();
+    assert.ok(filteredBody.data.length > 0);
+    for (const task of filteredBody.data) {
+      assert.equal(task.status, "TODO");
+      assert.ok(task.priority >= 4);
+      assert.ok(task.title.includes("Task"));
+    }
+    assert.equal(filteredBody.meta.totalDocs, filteredBody.data.length);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await close();
+  }
+});
+
+test("S11: /health and /ready probes + API drain guard respond properly during shutdown", async () => {
+  const app = createApp();
+  const { baseUrl, close } = await startTestServer(app);
+
+  try {
+    const healthRes = await fetch(`${baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    assert.equal((await healthRes.json()).status, "ok");
+
+    const readyBefore = await fetch(`${baseUrl}/ready`);
+    assert.equal(readyBefore.status, 200);
+    assert.equal((await readyBefore.json()).status, "ready");
+
+    // Simulate SIGTERM entering drain mode
+    app.setShuttingDown(true);
+
+    const readyDuring = await fetch(`${baseUrl}/ready`);
+    assert.equal(readyDuring.status, 503);
+    assert.equal((await readyDuring.json()).status, "draining");
+
+    const apiDuring = await fetch(`${baseUrl}/api/v1/tasks`);
+    assert.equal(apiDuring.status, 503);
+    assert.equal((await apiDuring.json()).errorCode, "SERVICE_UNAVAILABLE");
+  } finally {
+    await close();
+  }
+});
+
+test("S11: S10 Clean Architecture modules (uploads & workspaces) remain wired and protected", async () => {
+  const { baseUrl, close } = await startTestServer(createApp());
+
+  try {
+    const uploadRes = await fetch(`${baseUrl}/api/v1/uploads`, { method: "POST" });
+    assert.equal(uploadRes.status, 401);
+
+    const wsDeleteRes = await fetch(`${baseUrl}/api/v1/workspaces/ws_1`, { method: "DELETE" });
+    assert.equal(wsDeleteRes.status, 401);
+  } finally {
+    await close();
   }
 });
